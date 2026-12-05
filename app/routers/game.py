@@ -4,15 +4,22 @@ from pydantic import BaseModel
 import uuid
 
 from app.models.game import BiddingMode, CardType
+from app.services import game_flow, game_log
 from app.services.connection_manager import manager
 from app.services.game_store import games
 from app.services.league_links import carry_link, remap_link_seats
 from app.services.lobby import get_meta, is_host, peek_meta, phase_of, shuffle_seats
 from app.services.player_view import player_state_dict
 from app.services.tracked_game import TrackedWizardGame
-from app.services.trick_hold import clear_hold, set_hold
 
 router = APIRouter()
+
+
+async def _broadcast(game_id: str, game) -> None:
+    await manager.broadcast_state(game_id, game)
+
+
+game_flow.bind_broadcast(_broadcast)
 
 
 class JoinRequest(BaseModel):
@@ -55,25 +62,23 @@ async def join_game(request: JoinRequest):
         if player_idx == -1:
             raise HTTPException(status_code=400, detail="Game full or already started")
 
-        # Generate session token
         token = str(uuid.uuid4())
         game.state.player_tokens[token] = player_idx
-
+        game_flow.on_player_joined(request.game_id, request.name, player_idx)
         await manager.broadcast_state(request.game_id, game)
         return {"game_id": request.game_id, "player_id": player_idx, "token": token}
 
-    # Create new game
     game_id = str(uuid.uuid4())[:8]
+    mode = getattr(request.bidding_mode, "value", request.bidding_mode)
     game = TrackedWizardGame(game_id, request.bidding_mode)
     player_idx = game.add_player(request.name)
     games[game_id] = game
 
-    # Generate session token
     token = str(uuid.uuid4())
     game.state.player_tokens[token] = player_idx
     get_meta(game_id).host_token = token
-
-    # No broadcast needed for the very first player since they just joined and no one else is there
+    game_flow.on_game_created(game_id, request.name, mode)
+    game_flow.on_player_joined(game_id, request.name, player_idx, created=True)
     return {"game_id": game_id, "player_id": player_idx, "token": token}
 
 @router.post("/rejoin")
@@ -131,7 +136,7 @@ async def start_game(game_id: str):
     if meta and meta.shuffle_on_start and phase_of(game) == "lobby" and len(game.state.players) >= 3:
         _apply_shuffle(game)
     if game.start_game():
-        clear_hold(game_id)
+        game_flow.on_round_start(game_id, game)
         await manager.broadcast_state(game_id, game)
         return {"status": "started"}
     else:
@@ -244,79 +249,123 @@ async def player_ready(game_id: str, request: ActionRequest):
     if game_id not in games:
         raise HTTPException(status_code=404, detail="Game not found")
     game = games[game_id]
-
-    if game.player_ready(request.player_id):
-        if getattr(game.state.phase, "value", game.state.phase) != "round_over":
-            clear_hold(game_id)
-        await manager.broadcast_state(game_id, game)
-        return {"status": "success"}
-    else:
+    name = game_log.player_name(game, request.player_id)
+    try:
+        if game.player_ready(request.player_id):
+            phase = phase_of(game)
+            if phase != "round_over":
+                game_flow.on_round_start(game_id, game)
+            await manager.broadcast_state(game_id, game)
+            return {"status": "success"}
         raise HTTPException(status_code=400, detail="Not in round over phase or invalid player")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        game_log.error("ready failed", game_id=game_id, player=name, exc=exc)
+        raise HTTPException(status_code=500, detail="Ready failed") from exc
+
 
 @router.post("/{game_id}/action")
 async def game_action(game_id: str, request: ActionRequest):
     if game_id not in games:
         raise HTTPException(status_code=404, detail="Game not found")
     game = games[game_id]
+    name = game_log.player_name(game, request.player_id)
 
     success = False
     error_detail = "Invalid action"
+    completed = None
+    card_lbl = None
+    phase_before = phase_of(game)
 
-    if request.action == "bid":
-        success, error_detail = game.submit_bid(request.player_id, request.value)
-    elif request.action == "play":
-        # Never trust the client: validate turn + legality before mutating.
-        phase = getattr(game.state.phase, "value", game.state.phase)
-        hand = game.state.hands.get(request.player_id, [])
-        if phase != "playing":
-            error_detail = "Not in the playing phase."
-        elif request.player_id != game.state.current_player:
-            waiting = game.state.players[game.state.current_player]
-            error_detail = f"Not your turn to play. Waiting for {waiting}."
-        elif not (0 <= request.value < len(hand)):
-            error_detail = "Invalid card index."
-        else:
-            card = hand[request.value]
-            legal_cards = game.get_legal_plays(request.player_id)
-            if card not in legal_cards:
-                lead = game.state.lead_suit
-                ctype = getattr(card.type, "value", card.type)
-                if lead and ctype == "regular" and card.suit != lead:
-                    error_detail = f"Must follow suit ({lead})."
-                else:
-                    error_detail = "This card cannot be played now."
+    try:
+        if request.action == "bid":
+            success, error_detail = game.submit_bid(request.player_id, request.value)
+            if success:
+                game_flow.on_bid(game_id, game, request.player_id, request.value)
+        elif request.action == "play":
+            # Block plays during server round pause (table is display-only).
+            if game_flow.get_flow(game_id).stage == "round_complete":
+                raise HTTPException(status_code=400, detail="Round pause — wait for scores.")
+            # Never trust the client: validate turn + legality before mutating.
+            phase = phase_of(game)
+            hand = game.state.hands.get(request.player_id, [])
+            if phase != "playing":
+                error_detail = "Not in the playing phase."
+            elif request.player_id != game.state.current_player:
+                waiting = game.state.players[game.state.current_player]
+                error_detail = f"Not your turn to play. Waiting for {waiting}."
+            elif not (0 <= request.value < len(hand)):
+                error_detail = "Invalid card index."
             else:
-                would_complete = (
-                    len(game.state.current_trick) + 1 == len(game.state.players)
-                )
-                completed = (
-                    list(game.state.current_trick) + [(request.player_id, card)]
-                    if would_complete
-                    else None
-                )
-                success = game.play_card(request.player_id, request.value)
-                if success:
-                    if completed:
-                        set_hold(game_id, completed)
+                card = hand[request.value]
+                card_lbl = game_flow.card_label(card)
+                legal_cards = game.get_legal_plays(request.player_id)
+                if card not in legal_cards:
+                    lead = game.state.lead_suit
+                    ctype = getattr(card.type, "value", card.type)
+                    if lead and ctype == "regular" and card.suit != lead:
+                        error_detail = f"Must follow suit ({lead})."
                     else:
-                        clear_hold(game_id)
+                        error_detail = "This card cannot be played now."
                 else:
-                    error_detail = "Play rejected."
-    elif request.action == "choose_trump":
-        success = game.choose_trump(request.player_id, request.suit)
-        if not success:
-            players = game.state.players
-            chooser = (
-                players[(game.state.dealer_idx - 1) % len(players)]
-                if players else "the player right of the dealer"
-            )
-            error_detail = f"Only {chooser} can choose trump, and it must be a valid suit."
+                    would_complete = (
+                        len(game.state.current_trick) + 1 == len(game.state.players)
+                    )
+                    completed = (
+                        list(game.state.current_trick) + [(request.player_id, card)]
+                        if would_complete
+                        else None
+                    )
+                    success = game.play_card(request.player_id, request.value)
+                    if success:
+                        await game_flow.after_play(
+                            game_id,
+                            game,
+                            request.player_id,
+                            card_lbl,
+                            completed_trick=completed,
+                            phase_before=phase_before,
+                        )
+                    else:
+                        error_detail = "Play rejected."
+        elif request.action == "choose_trump":
+            success = game.choose_trump(request.player_id, request.suit)
+            if success:
+                game_flow.on_trump_chosen(game_id, game, request.player_id, request.suit)
+            else:
+                players = game.state.players
+                chooser = (
+                    players[(game.state.dealer_idx - 1) % len(players)]
+                    if players else "the player right of the dealer"
+                )
+                error_detail = f"Only {chooser} can choose trump, and it must be a valid suit."
+        else:
+            error_detail = f"Unknown action: {request.action}"
+    except HTTPException:
+        raise
+    except Exception as exc:
+        game_log.error(
+            "action failed",
+            game_id=game_id,
+            player=name,
+            action=request.action,
+            exc=exc,
+        )
+        raise HTTPException(status_code=500, detail="Action failed") from exc
 
     if success:
         await manager.broadcast_state(game_id, game)
         return {"status": "success"}
-    else:
-        raise HTTPException(status_code=400, detail=error_detail)
+    game_log.warning(
+        "action rejected",
+        game_id=game_id,
+        player=name,
+        action=request.action,
+        detail=error_detail,
+    )
+    raise HTTPException(status_code=400, detail=error_detail)
+
 
 @router.websocket("/ws/{game_id}/{player_id}")
 async def websocket_endpoint(websocket: WebSocket, game_id: str, player_id: int):
@@ -326,18 +375,18 @@ async def websocket_endpoint(websocket: WebSocket, game_id: str, player_id: int)
         await websocket.close(code=1008)
         return
 
+    name = game_log.player_name(game, player_id)
     await manager.connect(game_id, player_id, websocket)
-
-    # Send initial state
-    await websocket.send_json(player_state_dict(game, player_id))
+    game_flow.on_player_reconnected(game_id, name or f"#{player_id}", player_id)
 
     try:
+        await websocket.send_json(player_state_dict(game, player_id))
         while True:
-            # We mostly use WebSocket for downstream updates.
-            # Upstream can be HTTP or WS. For simplicity let's listen for ping or actions.
             await websocket.receive_text()
-            # Handle incoming messages if needed
     except WebSocketDisconnect:
-        pass
+        game_flow.on_player_disconnected(game_id, name or f"#{player_id}", player_id)
+    except Exception as exc:
+        game_log.error("websocket error", game_id=game_id, player=name, exc=exc)
+        game_flow.on_player_disconnected(game_id, name or f"#{player_id}", player_id)
     finally:
         manager.disconnect(game_id, player_id, websocket)

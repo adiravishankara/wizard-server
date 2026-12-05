@@ -19,6 +19,8 @@ from app.main import app  # noqa: E402
 from app.services.connection_manager import manager  # noqa: E402
 from app.services.game_store import games  # noqa: E402
 from app.services.league_store import JsonBackend, store as league_store  # noqa: E402
+from app.services import game_flow as game_flow_mod  # noqa: E402
+from app.services.game_flow import clear_all as clear_game_flow  # noqa: E402
 from app.services.lobby import clear_all as clear_lobby_meta  # noqa: E402
 from app.services.trick_hold import clear_all as clear_trick_holds  # noqa: E402
 
@@ -27,6 +29,13 @@ from app.services.trick_hold import clear_all as clear_trick_holds  # noqa: E402
 def fresh_league_store(tmp_path):
     league_store.use_backend(JsonBackend(tmp_path / "league.json"))
     yield league_store
+
+
+@pytest.fixture(autouse=True)
+def fast_flow_pauses(monkeypatch):
+    """Keep pauses real but short so suite does not wait 4.5s per hand."""
+    monkeypatch.setattr(game_flow_mod, "TRICK_PAUSE_S", 0.05)
+    monkeypatch.setattr(game_flow_mod, "ROUND_PAUSE_S", 0.05)
 
 
 def _free_port() -> int:
@@ -54,12 +63,14 @@ def client():
     manager.active_connections.clear()
     clear_trick_holds()
     clear_lobby_meta()
+    clear_game_flow()
     with TestClient(app) as test_client:
         yield test_client
     games.clear()
     manager.active_connections.clear()
     clear_trick_holds()
     clear_lobby_meta()
+    clear_game_flow()
 
 
 @pytest.fixture
@@ -68,6 +79,7 @@ def live_server():
     manager.active_connections.clear()
     clear_trick_holds()
     clear_lobby_meta()
+    clear_game_flow()
     port = _free_port()
     config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
     server = uvicorn.Server(config)
@@ -81,3 +93,4 @@ def live_server():
     manager.active_connections.clear()
     clear_trick_holds()
     clear_lobby_meta()
+    clear_game_flow()

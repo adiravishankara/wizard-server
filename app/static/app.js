@@ -128,8 +128,9 @@ function applyTheme(pref) {
   document.documentElement.setAttribute("data-theme-pref", pref);
   try { localStorage.setItem(THEME_KEY, pref); } catch { /* ignore */ }
   ["light", "dark", "system"].forEach((name) => {
-    const btn = $(`theme-${name}`);
-    if (btn) btn.classList.toggle("active", pref === name);
+    document.querySelectorAll(`[data-theme-pref="${name}"]`).forEach((btn) => {
+      btn.classList.toggle("active", pref === name);
+    });
   });
 }
 function initTheme() {
@@ -137,9 +138,8 @@ function initTheme() {
   try { pref = localStorage.getItem(THEME_KEY) || "light"; } catch { /* ignore */ }
   if (!["light", "dark", "system"].includes(pref)) pref = "light";
   applyTheme(pref);
-  ["light", "dark", "system"].forEach((name) => {
-    const btn = $(`theme-${name}`);
-    if (btn) btn.onclick = () => applyTheme(name);
+  document.querySelectorAll("[data-theme-pref]").forEach((btn) => {
+    btn.onclick = () => applyTheme(btn.getAttribute("data-theme-pref"));
   });
   const mq = window.matchMedia("(prefers-color-scheme: dark)");
   const onSys = () => {
@@ -149,6 +149,36 @@ function initTheme() {
   else if (mq.addListener) mq.addListener(onSys);
 }
 initTheme();
+
+function setMenuOpen(open) {
+  $("app-menu").classList.toggle("hidden", !open);
+  $("menu-scrim").classList.toggle("hidden", !open);
+  $("btn-menu").setAttribute("aria-expanded", open ? "true" : "false");
+  document.body.classList.toggle("menu-open", open);
+}
+$("btn-menu").onclick = () => setMenuOpen($("app-menu").classList.contains("hidden"));
+$("btn-menu-close").onclick = () => setMenuOpen(false);
+$("menu-scrim").onclick = () => setMenuOpen(false);
+$("menu-nav-games").onclick = () => { showView("games"); setMenuOpen(false); };
+$("menu-nav-leagues").onclick = () => { showView("leagues"); setMenuOpen(false); };
+
+function syncMenuRoom() {
+  const inGame = S.session && !$("game-screen").classList.contains("hidden");
+  $("menu-room").classList.toggle("hidden", !inGame);
+  if (!inGame) return;
+  const code = S.session.game_id;
+  const url = joinUrl(code);
+  $("menu-room-code").textContent = code;
+  const link = $("menu-join-link");
+  link.textContent = url;
+  link.href = url;
+  link.onclick = (e) => { e.preventDefault(); copyText(url, "Join link copied"); };
+}
+$("menu-copy-link").onclick = async () => {
+  if (!S.session) return;
+  await copyText(joinUrl(S.session.game_id), "Join link copied");
+};
+$("menu-share-link").onclick = () => shareOrCopyJoinLink();
 
 /* ---------- games home ---------- */
 function fillRememberedNames() {
@@ -320,6 +350,8 @@ function enterGame(sess) {
   $("games-home").classList.add("hidden");
   $("game-screen").classList.remove("hidden");
   $("g-code").textContent = sess.game_id;
+  S.skipRoundPause = false;
+  syncMenuRoom();
   connectWS();
   loadLeaguesList().then(loadGameLink);
 }
@@ -341,6 +373,10 @@ $("btn-leave").onclick = () => {
   try { sessionStorage.removeItem("wizard_active"); } catch { /* ignore */ }
   document.body.classList.remove("bidding", "sheet-open-trump", "sheet-open-bid");
   $("game-screen").classList.add("hidden");
+  $("round-pause").classList.add("hidden");
+  clearTimeout(S._roundPauseTimer);
+  S.skipRoundPause = false;
+  syncMenuRoom();
   clearJoinPath();
   showGamesHome();
 };
@@ -558,7 +594,8 @@ function statusText(st) {
     return me ? "Your turn to bid" : `Waiting for ${name} to bid…`;
   }
   if (st.phase === "playing") {
-    if (st.trick_complete) return me ? "You won the trick — your lead" : `${name} won the trick and leads next`;
+    if (st.round_pause) return "Hand over — final trick";
+  if (st.trick_complete) return me ? "You won the trick — your lead" : `${name} won the trick and leads next`;
     if (!st.current_trick.length) return me ? "Your lead" : `${name} leads…`;
     return me ? "Your turn to play" : `Waiting for ${name} to play…`;
   }
@@ -649,20 +686,12 @@ function renderSeats(st, compact) {
 }
 
 function renderTrumpSpot(st) {
+  // Flipped trump card is intentionally not shown — suit lives in the compact game-info chip.
   const el = $("trump-spot");
-  const flip = st.flip || {};
-  let flipped = "";
-  if (flip.card) flipped = cardHTML(flip.card, { cls: "flipped" });
-  else if (st.trump_suit) flipped = suitTileCard(st.trump_suit, "flipped");
-  const chosen = flip.kind === "wizard" && st.trump_suit ? suitTileCard(st.trump_suit, "chosen") : "";
-  let label;
-  if (st.phase === "waiting_trump") label = "Wizard — choosing…";
-  else if (st.trump_suit) {
-    label = `Trump <span class="${suitClass(st.trump_suit)}">${SUIT_SYM[st.trump_suit]}</span>`;
-  } else if (flip.kind === "jester") label = "Jester — no trump";
-  else label = "No trump"; /* final round (all cards dealt) or no flip */
-  el.innerHTML = `<div class="deck-row"><div class="deck">${cardHTML(null)}${cardHTML(null)}${cardHTML(null)}</div>${flipped}${chosen}</div>
-    <div class="trump-label">${label}</div>`;
+  if (el) {
+    el.innerHTML = "";
+    el.classList.add("hidden");
+  }
 }
 
 function roundSummaryHTML(st) {
@@ -693,6 +722,8 @@ function renderCenter(st) {
     const open = st.bidding_mode !== "secret";
     html = `<div class="center-title">Round ${st.current_round} · ${st.current_round} card${st.current_round === 1 ? "" : "s"}</div>
       <div class="center-sub">${placed} of ${n} bid${open && placed ? ` · total ${total}` : ""}</div>`;
+  } else if (st.round_pause) {
+    html = `<div class="center-sub">Final trick</div>`;
   } else if (st.phase === "playing" && !st.current_trick.length) {
     html = `<div class="center-sub">${st.current_player === st.player_id ? "Your lead" : `${esc(st.players[st.current_player])} leads`}</div>`;
   } else if (st.phase === "round_over") {
@@ -728,7 +759,8 @@ function animateCollect(prev, compact) {
 function renderTrick(st, compact) {
   const zone = $("trick-area");
   const n = st.players.length;
-  const cards = st.phase === "playing" ? st.current_trick : [];
+  // Keep the final trick visible during server round_pause (phase is round_over).
+  const cards = (st.phase === "playing" || st.round_pause) ? (st.current_trick || []) : [];
   const sig = cards.map(([pi, c]) => trickKey(pi, c)).join("|");
   const prev = S.prevTrick;
   if (prev && prev.complete && prev.sig !== sig) animateCollect(prev, compact);
@@ -785,26 +817,44 @@ function renderGame() {
     trumpEl.removeAttribute("data-suit");
   }
   const isLobby = st.phase === "lobby";
-  const over = st.phase === "game_over";
+  const pauseKey = st.round_pause
+    ? `${st.current_round}:${(st.flow && st.flow.ends_at) || ""}`
+    : null;
+  if (pauseKey && pauseKey !== S._roundPauseKey) {
+    S._roundPauseKey = pauseKey;
+    S.skipRoundPause = false;
+  }
+  if (!st.round_pause) S._roundPauseKey = null;
+  const pausing = !!(st.round_pause && !S.skipRoundPause);
+  const localRoundScores = !!(st.round_pause && S.skipRoundPause);
+  const over = st.phase === "game_over" && !pausing;
+  const showTable = !isLobby && (st.phase !== "game_over" || pausing) && st.phase !== "lobby";
   if (over && S.lastPhase && S.lastPhase !== "game_over") loadLeaguesList().then(loadGameLink);
   S.lastPhase = st.phase;
   $("g-round").classList.toggle("hidden", isLobby);
   trumpEl.classList.toggle("hidden", isLobby || over);
   $("btn-scores").classList.toggle("hidden", isLobby);
   $("status-line").textContent = statusText(st);
+  syncMenuRoom();
+  renderRoundPause(st);
 
   $("lobby-panel").classList.toggle("hidden", !isLobby);
-  $("table-panel").classList.toggle("hidden", isLobby || over);
+  $("table-panel").classList.toggle("hidden", !showTable);
   if (isLobby) renderLobby(st);
 
-  if (!isLobby && !over) {
+  if (showTable) {
     renderSeats(st, compact);
     renderTrumpSpot(st);
-    renderCenter(st);
-    renderTrick(st, compact);
-  }
-
-  if (!isLobby && !over) {
+    if (pausing) {
+      renderCenter(st);
+      renderTrick(st, compact);
+    } else if (st.phase === "round_over" || localRoundScores) {
+      $("trick-area").innerHTML = "";
+      $("table-center").innerHTML = roundSummaryHTML(st);
+    } else {
+      renderCenter(st);
+      renderTrick(st, compact);
+    }
     renderOppRail(st, compact);
     renderLeadChip(st);
     renderTurnBanner(st);
@@ -826,8 +876,8 @@ function renderGame() {
   setSheet("trump", choosing);
   if (choosing) renderTrumpSheet(st);
 
-  const roundOver = st.phase === "round_over";
-  $("roundover-panel").classList.toggle("hidden", !roundOver);
+  const roundOver = (st.phase === "round_over" && !pausing) || localRoundScores;
+  $("roundover-panel").classList.toggle("hidden", !roundOver || over);
   if (roundOver) {
     const ready = st.ready || [];
     const iam = ready.includes(me);
@@ -838,14 +888,15 @@ function renderGame() {
 
   // Winner must be able to lead while the completed trick is still held on screen;
   // gating on !trick_complete froze every mid-round hand after the first trick.
-  const myTurn = st.phase === "playing" && st.current_player === me;
+  const myTurn = st.phase === "playing" && st.current_player === me && !st.round_pause;
   if (!myTurn) S.selected = null;
   if (S.selected != null && !st.legal_moves.includes(S.selected)) S.selected = null;
   const hand = $("hand");
-  const showHand = !isLobby && !over && st.hand.length > 0;
+  // Keep the player's hand visible through bidding, play, trick hold, and round pause.
+  const showHand = !isLobby && (st.hand || []).length > 0;
   $("hand-panel").classList.toggle("hidden", !showHand);
   hand.classList.toggle("my-turn", myTurn);
-  hand.classList.toggle("view-only", st.phase === "bidding");
+  hand.classList.toggle("view-only", !myTurn || st.phase === "bidding" || !!st.round_pause);
   const slot = $("play-slot");
   slot.classList.toggle("hidden", !myTurn);
   slot.classList.toggle("active", myTurn && S.selected != null);
@@ -1018,11 +1069,42 @@ function renderOppRail(st, compact) {
   }).join("");
 }
 
+function renderRoundPause(st) {
+  const el = $("round-pause");
+  if (!el) return;
+  const pausing = !!st.round_pause && !S.skipRoundPause;
+  el.classList.toggle("hidden", !pausing);
+  if (!pausing) {
+    clearTimeout(S._roundPauseTimer);
+    return;
+  }
+  const ends = (st.flow && st.flow.ends_at) || (Date.now() / 1000 + 4.5);
+  const tick = () => {
+    if (!S.state || !S.state.round_pause || S.skipRoundPause) return;
+    const left = Math.max(0, Math.ceil(ends - Date.now() / 1000));
+    $("round-pause-msg").textContent = "Hand over — final trick";
+    $("round-pause-count").textContent = left > 0 ? `${left}s` : "";
+    if (left <= 0) {
+      S.skipRoundPause = true;
+      renderGame();
+      return;
+    }
+    S._roundPauseTimer = setTimeout(tick, 200);
+  };
+  clearTimeout(S._roundPauseTimer);
+  tick();
+}
+$("btn-round-continue").onclick = () => {
+  S.skipRoundPause = true;
+  $("round-pause").classList.add("hidden");
+  if (S.state) renderGame();
+};
+
 function renderLeadChip(st) {
   const el = $("lead-chip");
   const trick = st.current_trick || [];
   // Hide while a finished trick is held — next action is a fresh lead.
-  if (st.phase !== "playing" || !trick.length || st.trick_complete) {
+  if (st.phase !== "playing" || !trick.length || st.trick_complete || st.round_pause) {
     el.classList.add("hidden");
     return;
   }

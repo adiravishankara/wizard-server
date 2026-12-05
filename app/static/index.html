@@ -22,7 +22,7 @@
 <body>
 <header class="topbar">
   <div class="brand">🃏 <span class="brand-text">Wizard</span></div>
-  <div class="topbar-right">
+  <div class="topbar-right topbar-desktop">
     <nav>
       <button id="nav-games" class="nav-btn active">Games</button>
       <button id="nav-leagues" class="nav-btn">Leagues</button>
@@ -33,7 +33,36 @@
       <button type="button" id="theme-system" data-theme-pref="system">System</button>
     </div>
   </div>
+  <button type="button" id="btn-menu" class="menu-btn" aria-label="Menu" aria-expanded="false" aria-controls="app-menu">☰</button>
 </header>
+<div id="menu-scrim" class="menu-scrim hidden" aria-hidden="true"></div>
+<aside id="app-menu" class="app-menu hidden" role="dialog" aria-label="Settings">
+  <div class="app-menu-head">
+    <strong>Menu</strong>
+    <button type="button" id="btn-menu-close" class="ghost icon-btn" aria-label="Close">✕</button>
+  </div>
+  <nav class="app-menu-nav">
+    <button type="button" id="menu-nav-games" class="menu-link">Games</button>
+    <button type="button" id="menu-nav-leagues" class="menu-link">Leagues</button>
+  </nav>
+  <div class="app-menu-section">
+    <span class="app-menu-label">Theme</span>
+    <div class="theme-toggle menu-theme" role="group" aria-label="Theme">
+      <button type="button" id="menu-theme-light" data-theme-pref="light">Light</button>
+      <button type="button" id="menu-theme-dark" data-theme-pref="dark">Dark</button>
+      <button type="button" id="menu-theme-system" data-theme-pref="system">System</button>
+    </div>
+  </div>
+  <div id="menu-room" class="app-menu-section menu-room hidden">
+    <span class="app-menu-label">Room</span>
+    <code id="menu-room-code" class="menu-room-code"></code>
+    <a id="menu-join-link" class="menu-join-link" href="#"></a>
+    <div class="menu-room-actions">
+      <button type="button" id="menu-copy-link" class="ghost">Copy link</button>
+      <button type="button" id="menu-share-link" class="ghost share-btn">Share</button>
+    </div>
+  </div>
+</aside>
 
 <main>
   <!-- ============ GAMES VIEW ============ -->
@@ -80,16 +109,23 @@
     <div id="game-screen" class="hidden">
       <div class="game-top">
         <button id="btn-leave" class="ghost icon-btn" type="button" title="Leave table">←</button>
-        <button id="g-room" class="room-btn" type="button" title="Copy room code">
+        <div class="game-info" aria-label="Round and trump">
+          <span id="g-round" class="pill g-info-pill"></span>
+          <span id="g-trump" class="trump-chip g-info-pill"></span>
+        </div>
+        <button id="g-room" class="room-btn desktop-only" type="button" title="Copy room code">
           <span class="room-label">Room</span>
           <span class="game-code" id="g-code"></span>
         </button>
-        <span id="g-round" class="pill"></span>
-        <span id="g-trump" class="trump-chip"></span>
         <button id="btn-scores" class="score-btn" type="button">Score</button>
       </div>
       <div id="game-alert" class="alert hidden"></div>
       <p id="status-line" class="status-line"></p>
+      <div id="round-pause" class="round-pause hidden" role="status">
+        <span id="round-pause-msg" class="round-pause-msg">Hand over</span>
+        <span id="round-pause-count" class="round-pause-count"></span>
+        <button type="button" id="btn-round-continue" class="primary">Continue</button>
+      </div>
 
       <div id="lobby-panel" class="card lobby-card hidden">
         <div class="lobby-head">

@@ -73,6 +73,27 @@ def test_ui_does_not_gate_my_turn_on_trick_complete():
     assert "wantsTeamScores()" in js
 
 
+def test_mobile_ui_contracts_menu_hand_trump():
+    """Hamburger, always-visible hand, suit-only trump (no flipped card)."""
+    html = open("app/static/index.html").read()
+    js = open("app/static/app.js").read()
+    css = open("app/static/styles.css").read()
+    assert 'id="btn-menu"' in html
+    assert 'id="app-menu"' in html
+    assert 'id="menu-room-code"' in html
+    assert 'id="round-pause"' in html
+    assert 'id="btn-round-continue"' in html
+    assert 'id="hand-panel" class="hand-dock"' in html
+    assert "function setMenuOpen" in js
+    assert "syncMenuRoom" in js
+    assert "Flipped trump card is intentionally not shown" in js
+    assert "Keep the player's hand visible through bidding" in js
+    assert "hand-dock" in css
+    assert ".menu-btn" in css
+    assert ".round-pause" in css
+    assert "st.round_pause) ? (st.current_trick" in js
+
+
 def test_team_scores_poll_skipped_without_league(client):
     """Unlinked games must not keep hammering team-scores (client contract + empty API)."""
     created = client.post("/api/game/join", json={"name": "Ada"}).json()

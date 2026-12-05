@@ -2,6 +2,7 @@ from typing import Dict, Optional
 
 from fastapi import WebSocket
 
+from app.services import game_log
 from app.services.player_view import player_state_dict
 
 
@@ -67,7 +68,13 @@ class ConnectionManager:
         for player_idx, websocket in list(conns.items()):
             try:
                 await websocket.send_json(player_state_dict(game_instance, player_idx))
-            except Exception:
+            except Exception as exc:
+                game_log.warning(
+                    "broadcast failed",
+                    game_id=game_id,
+                    player=game_log.player_name(game_instance, player_idx),
+                    error=str(exc),
+                )
                 self.disconnect(game_id, player_idx, websocket)
 
 
