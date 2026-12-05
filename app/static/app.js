@@ -314,6 +314,8 @@ function enterGame(sess) {
   S.link = null;
   S.teamScores = [];
   S.lastPhase = null;
+  S._teamScoreKey = null;
+  stopTeamScorePoll();
   $("join-link-panel").classList.add("hidden");
   $("games-home").classList.add("hidden");
   $("game-screen").classList.remove("hidden");
@@ -327,6 +329,7 @@ $("btn-leave").onclick = () => {
   S.session = null; S.state = null;
   clearTimeout(S.wsRetry);
   S.wsRetry = null;
+  stopTeamScorePoll();
   if (leaving) {
     leaving.onclose = null;
     leaving.close();
@@ -833,7 +836,9 @@ function renderGame() {
     $("btn-ready").textContent = iam ? "Waiting…" : `Ready for round ${st.current_round}`;
   }
 
-  const myTurn = st.phase === "playing" && st.current_player === me && !st.trick_complete;
+  // Winner must be able to lead while the completed trick is still held on screen;
+  // gating on !trick_complete froze every mid-round hand after the first trick.
+  const myTurn = st.phase === "playing" && st.current_player === me;
   if (!myTurn) S.selected = null;
   if (S.selected != null && !st.legal_moves.includes(S.selected)) S.selected = null;
   const hand = $("hand");
@@ -860,7 +865,7 @@ function renderGame() {
   playBtn.textContent = S.selected != null ? `Play ${cardName(st.hand[S.selected])}` : "Play card";
   const you = $("you-chip");
   const showYou = showHand && !isLobby && st.phase !== "bidding"
-    && !(st.phase === "playing" && st.current_player === me && !st.trick_complete);
+    && !(st.phase === "playing" && st.current_player === me);
   you.classList.toggle("hidden", !showYou);
   if (showYou) {
     const raw = bidRaw(st, me);
@@ -872,7 +877,7 @@ function renderGame() {
   if (over) renderGameOver(st);
 
   renderScores(st);
-  refreshTeamScores();
+  maybeRefreshTeamScores(st);
 }
 
 /* ----- actions ----- */
@@ -1016,7 +1021,11 @@ function renderOppRail(st, compact) {
 function renderLeadChip(st) {
   const el = $("lead-chip");
   const trick = st.current_trick || [];
-  if (st.phase !== "playing" || !trick.length) { el.classList.add("hidden"); return; }
+  // Hide while a finished trick is held — next action is a fresh lead.
+  if (st.phase !== "playing" || !trick.length || st.trick_complete) {
+    el.classList.add("hidden");
+    return;
+  }
   const lead = trick[0][1];
   if (lead.type !== "regular" || !lead.suit) { el.classList.add("hidden"); return; }
   el.classList.remove("hidden");
@@ -1026,12 +1035,14 @@ function renderLeadChip(st) {
 function renderTurnBanner(st) {
   const el = $("turn-banner");
   const me = st.player_id;
-  const myTurn = st.phase === "playing" && st.current_player === me && !st.trick_complete;
+  const myTurn = st.phase === "playing" && st.current_player === me;
   if (!myTurn) { el.classList.add("hidden"); el.innerHTML = ""; return; }
   const trick = st.current_trick || [];
   const lead = trick[0] && trick[0][1];
   let main = "Your turn";
-  if (lead && lead.type === "regular" && lead.suit) {
+  if (st.trick_complete) {
+    main = "You won — lead next";
+  } else if (lead && lead.type === "regular" && lead.suit) {
     main = `Your turn — follow <span class="tb-suit ${suitClass(lead.suit)}">${SUIT_SYM[lead.suit]}</span>`;
   } else if (!trick.length) {
     main = "Your lead";
@@ -1338,7 +1349,7 @@ $("btn-save-teams").onclick = async () => {
       teams: S.draftTeams.map((t) => ({ name: t.name, color: t.color, player_indices: t.player_indices })),
     });
     alertMsg("Teams saved.", true);
-    refreshTeamScores();
+    refreshTeamScores({ force: true });
   } catch (e) { alertMsg(e.message); }
 };
 
@@ -1416,11 +1427,54 @@ window.addEventListener("resize", () => {
 });
 
 let teamScoreTimer = null;
-async function refreshTeamScores() {
+let teamScoreInFlight = false;
+const TEAM_SCORE_MS = 8000;
+
+function wantsTeamScores() {
+  return !!(S.link && S.link.league_id) || !!(S.teamScores && S.teamScores.length) || !!(S.draftTeams && S.draftTeams.length);
+}
+
+function stopTeamScorePoll() {
+  clearTimeout(teamScoreTimer);
+  teamScoreTimer = null;
+}
+
+function scheduleTeamScorePoll(delay = TEAM_SCORE_MS) {
+  clearTimeout(teamScoreTimer);
+  if (!S.session || !wantsTeamScores()) return;
+  teamScoreTimer = setTimeout(() => { refreshTeamScores(); }, delay);
+}
+
+/** Called from render: at most one fetch per phase change / rare events, not every frame. */
+function maybeRefreshTeamScores(st) {
+  if (!S.session || !wantsTeamScores()) {
+    stopTeamScorePoll();
+    $("teams-card").classList.add("hidden");
+    return;
+  }
+  const phase = st && st.phase;
+  const key = `${S.session.game_id}:${phase}:${(st && st.current_round) || 0}`;
+  if (S._teamScoreKey === key && teamScoreTimer) return;
+  S._teamScoreKey = key;
+  refreshTeamScores({ force: true });
+}
+
+async function refreshTeamScores(opts = {}) {
   if (!S.session) return;
+  if (!opts.force && !wantsTeamScores()) {
+    stopTeamScorePoll();
+    $("teams-card").classList.add("hidden");
+    return;
+  }
+  if (teamScoreInFlight) {
+    scheduleTeamScorePoll(TEAM_SCORE_MS);
+    return;
+  }
+  teamScoreInFlight = true;
   clearTimeout(teamScoreTimer);
   try {
     const scores = await lapi(`/games/${S.session.game_id}/team-scores`);
+    if (!S.session) return;
     S.teamScores = scores;
     $("teams-card").classList.toggle("hidden", !scores.length);
     $("team-scores").innerHTML = scores.map((t) => `
@@ -1431,7 +1485,10 @@ async function refreshTeamScores() {
       </div>`).join("");
     if (S.state && S.state.phase === "game_over") renderGameOver(S.state);
   } catch { /* game may be gone */ }
-  teamScoreTimer = setTimeout(refreshTeamScores, 8000);
+  finally {
+    teamScoreInFlight = false;
+    scheduleTeamScorePoll(TEAM_SCORE_MS);
+  }
 }
 
 /* ----- points journey ----- */
