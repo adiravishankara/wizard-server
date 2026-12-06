@@ -81,16 +81,22 @@ def test_mobile_ui_contracts_menu_hand_trump():
     assert 'id="btn-menu"' in html
     assert 'id="app-menu"' in html
     assert 'id="menu-room-code"' in html
+    assert 'id="menu-copy-code"' in html
+    assert 'id="g-room"' not in html  # room code lives in the hamburger only
     assert 'id="round-pause"' in html
     assert 'id="btn-round-continue"' in html
     assert 'id="hand-panel" class="hand-dock"' in html
     assert "function setMenuOpen" in js
     assert "syncMenuRoom" in js
+    assert "function safeRender" in js
     assert "Table trump/deck chip removed" in js
     assert "Keep the player's hand visible through bidding" in js
+    assert "Hand + bid first so a table/seat failure cannot blank" in js
     assert "hand-dock" in css
     assert ".menu-btn" in css
     assert ".round-pause" in css
+    assert "Request Desktop" in css
+    assert "display: flex" in css.split(".opp-rail")[1].split("}")[0]
     assert "st.round_pause) ? (st.current_trick" in js
     assert 'id="trump-spot"' not in html
     assert 'id="menu-theme-light"' in html

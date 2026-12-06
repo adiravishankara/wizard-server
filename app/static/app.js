@@ -204,22 +204,31 @@ $("new-bidding")?.addEventListener("change", () => {
 });
 
 function syncMenuRoom() {
-  const inGame = S.session && !$("game-screen").classList.contains("hidden");
-  $("menu-room").classList.toggle("hidden", !inGame);
+  const menu = $("menu-room");
+  if (!menu) return;
+  const inGame = S.session && !$("game-screen")?.classList.contains("hidden");
+  menu.classList.toggle("hidden", !inGame);
   if (!inGame) return;
   const code = S.session.game_id;
   const url = joinUrl(code);
-  $("menu-room-code").textContent = code;
+  const codeEl = $("menu-room-code");
+  if (codeEl) codeEl.textContent = code;
   const link = $("menu-join-link");
-  link.textContent = url;
-  link.href = url;
-  link.onclick = (e) => { e.preventDefault(); copyText(url, "Join link copied"); };
+  if (link) {
+    link.textContent = url;
+    link.href = url;
+    link.onclick = (e) => { e.preventDefault(); copyText(url, "Join link copied"); };
+  }
 }
-$("menu-copy-link").onclick = async () => {
+$("menu-copy-code")?.addEventListener("click", async () => {
+  if (!S.session) return;
+  await copyText(S.session.game_id, "Room code copied");
+});
+$("menu-copy-link")?.addEventListener("click", async () => {
   if (!S.session) return;
   await copyText(joinUrl(S.session.game_id), "Join link copied");
-};
-$("menu-share-link").onclick = () => shareOrCopyJoinLink();
+});
+$("menu-share-link")?.addEventListener("click", () => shareOrCopyJoinLink());
 
 /* ---------- games home ---------- */
 function fillRememberedNames() {
@@ -396,7 +405,6 @@ function enterGame(sess) {
   $("games-home").classList.add("hidden");
   $("view-howto")?.classList.add("hidden");
   $("game-screen").classList.remove("hidden");
-  $("g-code").textContent = sess.game_id;
   S.skipRoundPause = false;
   syncMenuRoom();
   connectWS();
@@ -614,7 +622,9 @@ function bidRaw(st, i) {
 }
 function isLeader(st, i) {
   if (!(st.history || []).length) return false;
-  return st.scores[i] === Math.max(...st.scores);
+  const scores = Array.isArray(st.scores) ? st.scores : [];
+  if (!scores.length) return false;
+  return scores[i] === Math.max(...scores);
 }
 function biddingIsOpen(st) {
   // Hook rule forces left-of-dealer → dealer order even in simultaneous/secret.
@@ -633,8 +643,10 @@ function trickWinner(st) {
 }
 
 function statusText(st) {
-  const name = st.players[st.current_player] ?? "";
+  const players = st.players || [];
+  const name = players[st.current_player] ?? "";
   const me = st.player_id === st.current_player;
+  const trick = st.current_trick || [];
   if (st.phase === "lobby") return "Waiting for players…";
   if (st.phase === "waiting_trump") {
     return me ? "Wizard flipped — choose trump" : `Wizard flipped — ${name} is choosing trump…`;
@@ -646,8 +658,8 @@ function statusText(st) {
   }
   if (st.phase === "playing") {
     if (st.round_pause) return "Hand over — final trick";
-  if (st.trick_complete) return me ? "You won the trick — your lead" : `${name} won the trick and leads next`;
-    if (!st.current_trick.length) return me ? "Your lead" : `${name} leads…`;
+    if (st.trick_complete) return me ? "You won the trick — your lead" : `${name} won the trick and leads next`;
+    if (!trick.length) return me ? "Your lead" : `${name} leads…`;
     return me ? "Your turn to play" : `Waiting for ${name} to play…`;
   }
   if (st.phase === "round_over") {
@@ -661,6 +673,19 @@ function statusText(st) {
 /* ----- seat geometry ----- */
 const compactMQ = window.matchMedia("(max-width: 640px)");
 const isCompact = () => compactMQ.matches;
+try {
+  compactMQ.addEventListener("change", () => { if (S.state) renderGame(); });
+} catch {
+  try { compactMQ.addListener(() => { if (S.state) renderGame(); }); } catch { /* ignore */ }
+}
+
+function safeRender(label, fn) {
+  try {
+    fn();
+  } catch (err) {
+    console.error(`[wizard render:${label}]`, err);
+  }
+}
 function seatPos(k, n, compact) {
   if (compact) {
     if (k === 0) return { x: 50, y: 90 };
@@ -710,11 +735,12 @@ function trumpTileHTML(st) {
   return `<div class="trump-tile none" title="No trump">NO<br>TRUMP</div>`;
 }
 function seatHTML(st, i, pos) {
-  const name = st.players[i];
+  const name = (st.players || [])[i] || "?";
   const me = i === st.player_id;
   const winner = trickWinner(st) === i && st.phase === "playing";
   const ready = st.phase === "round_over" && (st.ready || []).includes(i);
   const cnt = (st.hand_counts || [])[i] ?? 0;
+  const pts = Array.isArray(st.scores) ? (st.scores[i] ?? 0) : 0;
   const backs = me ? "" : `<div class="seat-backs" title="${cnt} card${cnt === 1 ? "" : "s"} in hand">${
     Array.from({ length: Math.min(cnt, 6) }, () => cardHTML(null)).join("")}<span class="count">${cnt}</span></div>`;
   const classes = ["seat", isTurn(st, i) ? "turn" : "", me ? "me" : "", winner ? "won" : "", ready ? "ready-in" : ""];
@@ -722,15 +748,18 @@ function seatHTML(st, i, pos) {
     <div class="seat-badge">
       <div class="avatar-wrap">${isLeader(st, i) ? CROWN_SVG : ""}${avatarHTML(name)}${
         i === st.dealer_idx ? `<span class="dealer-chip" title="Dealer">D</span>` : ""}</div>
-      <div class="seat-info"><div class="seat-name">${esc(name)}</div><div class="seat-meta">${st.scores[i]} pts</div></div>
+      <div class="seat-info"><div class="seat-name">${esc(name)}</div><div class="seat-meta">${pts} pts</div></div>
       <div class="seat-row2">${seatStat(st, i)}${backs}</div>
       ${me ? trumpTileHTML(st) : ""}
     </div></div>`;
 }
 
 function renderSeats(st, compact) {
-  const n = st.players.length;
-  $("seats").innerHTML = st.players.map((_, i) => {
+  const seats = $("seats");
+  if (!seats) return;
+  const players = st.players || [];
+  const n = players.length;
+  seats.innerHTML = players.map((_, i) => {
     const k = (i - st.player_id + n) % n;
     return seatHTML(st, i, seatPos(k, n, compact));
   }).join("");
@@ -755,13 +784,16 @@ function roundSummaryHTML(st) {
 
 function renderCenter(st) {
   const el = $("table-center");
-  const n = st.players.length;
+  if (!el) return;
+  const players = st.players || [];
+  const n = players.length;
+  const trick = st.current_trick || [];
   let html = "";
   if (st.phase === "waiting_trump") {
     const mine = st.current_player === st.player_id;
     html = `${cardHTML((st.flip && st.flip.card) || { type: "wizard" }, { cls: "flip-big" })}
       <div class="center-title">Wizard flipped</div>
-      <div class="center-sub">${mine ? "You choose trump" : `${esc(st.players[st.current_player])} is choosing trump…`}</div>`;
+      <div class="center-sub">${mine ? "You choose trump" : `${esc(players[st.current_player] || "?")} is choosing trump…`}</div>`;
   } else if (st.phase === "bidding") {
     const placed = Object.keys(st.bids || {}).length;
     const total = Object.values(st.bids || {}).filter((b) => typeof b === "number").reduce((a, b) => a + b, 0);
@@ -770,8 +802,8 @@ function renderCenter(st) {
       <div class="center-sub">${placed} of ${n} bid${open && placed ? ` · total ${total}` : ""}</div>`;
   } else if (st.round_pause) {
     html = `<div class="center-sub">Final trick</div>`;
-  } else if (st.phase === "playing" && !st.current_trick.length) {
-    html = `<div class="center-sub">${st.current_player === st.player_id ? "Your lead" : `${esc(st.players[st.current_player])} leads`}</div>`;
+  } else if (st.phase === "playing" && !trick.length) {
+    html = `<div class="center-sub">${st.current_player === st.player_id ? "Your lead" : `${esc(players[st.current_player] || "?")} leads`}</div>`;
   } else if (st.phase === "round_over") {
     html = roundSummaryHTML(st);
   }
@@ -841,26 +873,35 @@ function renderGame() {
   const st = S.state;
   if (!st) return;
   const me = st.player_id;
-  const n = st.players.length;
+  const players = st.players || [];
+  const n = players.length;
   const compact = isCompact();
+  const handCards = Array.isArray(st.hand) ? st.hand : [];
+  const legalMoves = Array.isArray(st.legal_moves) ? st.legal_moves : [];
+  const trickWins = Array.isArray(st.trick_wins) ? st.trick_wins : [];
 
   const maxR = MAX_ROUNDS[n];
   const shownRound = st.phase === "round_over" && (st.history || []).length
     ? st.history[st.history.length - 1].round : st.current_round;
-  $("g-round").textContent = `${compact ? "Rd" : "Round"} ${shownRound}${maxR ? `/${maxR}` : ""}`;
+  const gRound = $("g-round");
   const trumpEl = $("g-trump");
-  if (st.phase === "waiting_trump") {
-    trumpEl.textContent = compact ? "Trump ?" : "Choosing trump";
-    trumpEl.classList.remove("none");
-    trumpEl.removeAttribute("data-suit");
-  } else if (st.trump_suit) {
-    trumpEl.innerHTML = `Trump <span class="${suitClass(st.trump_suit)}">${SUIT_SYM[st.trump_suit]}</span>`;
-    trumpEl.classList.remove("none");
-    trumpEl.dataset.suit = st.trump_suit;
-  } else {
-    trumpEl.textContent = "No trump";
-    trumpEl.classList.add("none");
-    trumpEl.removeAttribute("data-suit");
+  if (gRound) {
+    gRound.textContent = `${compact ? "Rd" : "Round"} ${shownRound}${maxR ? `/${maxR}` : ""}`;
+  }
+  if (trumpEl) {
+    if (st.phase === "waiting_trump") {
+      trumpEl.textContent = compact ? "Trump ?" : "Choosing trump";
+      trumpEl.classList.remove("none");
+      trumpEl.removeAttribute("data-suit");
+    } else if (st.trump_suit) {
+      trumpEl.innerHTML = `Trump <span class="${suitClass(st.trump_suit)}">${SUIT_SYM[st.trump_suit]}</span>`;
+      trumpEl.classList.remove("none");
+      trumpEl.dataset.suit = st.trump_suit;
+    } else {
+      trumpEl.textContent = "No trump";
+      trumpEl.classList.add("none");
+      trumpEl.removeAttribute("data-suit");
+    }
   }
   const isLobby = st.phase === "lobby";
   const pauseKey = st.round_pause
@@ -877,110 +918,129 @@ function renderGame() {
   const showTable = !isLobby && (st.phase !== "game_over" || pausing) && st.phase !== "lobby";
   if (over && S.lastPhase && S.lastPhase !== "game_over") loadLeaguesList().then(loadGameLink);
   S.lastPhase = st.phase;
-  $("g-round").classList.toggle("hidden", isLobby);
-  trumpEl.classList.toggle("hidden", isLobby || over);
-  $("btn-scores").classList.toggle("hidden", isLobby);
-  $("status-line").textContent = statusText(st);
-  syncMenuRoom();
-  renderRoundPause(st);
+  gRound?.classList.toggle("hidden", isLobby);
+  trumpEl?.classList.toggle("hidden", isLobby || over);
+  $("btn-scores")?.classList.toggle("hidden", isLobby);
+  safeRender("status", () => {
+    const line = $("status-line");
+    if (line) line.textContent = statusText(st);
+  });
+  safeRender("menu-room", syncMenuRoom);
+  safeRender("round-pause", () => renderRoundPause(st));
 
-  $("lobby-panel").classList.toggle("hidden", !isLobby);
-  $("table-panel").classList.toggle("hidden", !showTable);
-  if (isLobby) renderLobby(st);
+  $("lobby-panel")?.classList.toggle("hidden", !isLobby);
+  $("table-panel")?.classList.toggle("hidden", !showTable);
+  if (isLobby) safeRender("lobby", () => renderLobby(st));
 
-  if (showTable) {
-    renderSeats(st, compact);
-    renderTrumpSpot(st);
-    if (pausing) {
-      renderCenter(st);
-      renderTrick(st, compact);
-    } else if (st.phase === "round_over" || localRoundScores) {
-      $("trick-area").innerHTML = "";
-      $("table-center").innerHTML = roundSummaryHTML(st);
-    } else {
-      renderCenter(st);
-      renderTrick(st, compact);
-    }
-    renderOppRail(st, compact);
-    renderLeadChip(st);
-    renderTurnBanner(st);
-  } else {
-    $("opp-rail").classList.add("hidden");
-    $("lead-chip").classList.add("hidden");
-    $("turn-banner").classList.add("hidden");
-    $("play-slot").classList.add("hidden");
-  }
-
+  // Hand + bid first so a table/seat failure cannot blank the playable UI.
   const myBid = bidRaw(st, me);
   const canBid = st.phase === "bidding" && myBid === undefined &&
     (biddingIsOpen(st) || st.current_player === me);
-  $("bid-panel").classList.toggle("hidden", !canBid);
+  $("bid-panel")?.classList.toggle("hidden", !canBid);
   document.body.classList.toggle("bidding", canBid);
-  if (canBid) renderBidBar(st);
+  if (canBid) safeRender("bid-bar", () => renderBidBar(st));
 
-  // Trump choice uses a compact bar above the hand (same idea as bidding) so
-  // the chooser — and everyone else — can still see their cards.
   const choosing = st.phase === "waiting_trump" && st.current_player === me;
-  setSheet("trump", false);
-  $("trump-panel").classList.toggle("hidden", !choosing);
-  $("trump-scrim")?.classList.add("hidden");
-  document.body.classList.toggle("sheet-open-trump", false);
-  document.body.classList.toggle("choosing-trump", choosing);
-  if (choosing) renderTrumpBar(st);
+  safeRender("trump-bar", () => {
+    setSheet("trump", false);
+    $("trump-panel")?.classList.toggle("hidden", !choosing);
+    $("trump-scrim")?.classList.add("hidden");
+    document.body.classList.toggle("sheet-open-trump", false);
+    document.body.classList.toggle("choosing-trump", choosing);
+    if (choosing) renderTrumpBar(st);
+  });
 
   const roundOver = (st.phase === "round_over" && !pausing) || localRoundScores;
-  $("roundover-panel").classList.toggle("hidden", !roundOver || over);
+  $("roundover-panel")?.classList.toggle("hidden", !roundOver || over);
   if (roundOver) {
-    const ready = st.ready || [];
-    const iam = ready.includes(me);
-    $("ready-info").textContent = `${ready.length} of ${n} ready`;
-    $("btn-ready").disabled = iam;
-    $("btn-ready").textContent = iam ? "Waiting…" : `Ready for round ${st.current_round}`;
+    safeRender("ready", () => {
+      const ready = st.ready || [];
+      const iam = ready.includes(me);
+      const info = $("ready-info");
+      const btn = $("btn-ready");
+      if (info) info.textContent = `${ready.length} of ${n} ready`;
+      if (btn) {
+        btn.disabled = iam;
+        btn.textContent = iam ? "Waiting…" : `Ready for round ${st.current_round}`;
+      }
+    });
   }
 
-  // Winner must be able to lead while the completed trick is still held on screen;
-  // gating on !trick_complete froze every mid-round hand after the first trick.
   const myTurn = st.phase === "playing" && st.current_player === me && !st.round_pause;
   if (!myTurn) S.selected = null;
-  if (S.selected != null && !st.legal_moves.includes(S.selected)) S.selected = null;
-  const hand = $("hand");
-  // Keep the player's hand visible through bidding, play, trick hold, and round pause.
-  const showHand = !isLobby && (st.hand || []).length > 0;
-  $("hand-panel").classList.toggle("hidden", !showHand);
-  hand.classList.toggle("my-turn", myTurn);
-  hand.classList.toggle("view-only", !myTurn || st.phase === "bidding" || !!st.round_pause);
-  const slot = $("play-slot");
-  slot.classList.toggle("hidden", !myTurn);
-  slot.classList.toggle("active", myTurn && S.selected != null);
-  hand.innerHTML = st.hand.map((c, i) => {
-    const legal = myTurn && st.legal_moves.includes(i);
-    const cls = [
-      !myTurn ? "" : (legal ? "legal" : "illegal"),
-      myTurn && legal && S.selected === i ? "lifted selected" : "",
-    ].join(" ");
-    const attrs = `data-card="${i}" title="${cardName(c)}"${legal ? "" : ` aria-disabled="true"`}`;
-    return cardHTML(c, { cls, attrs });
-  }).join("");
-  layoutFan(hand);
-  bindHandGestures(hand, myTurn);
-  const playBtn = $("btn-play");
-  playBtn.classList.toggle("hidden", !(myTurn && S.selected != null) || isCompact());
-  playBtn.textContent = S.selected != null ? `Play ${cardName(st.hand[S.selected])}` : "Play card";
-  const you = $("you-chip");
-  const showYou = showHand && !isLobby && st.phase !== "bidding"
-    && !(st.phase === "playing" && st.current_player === me);
-  you.classList.toggle("hidden", !showYou);
-  if (showYou) {
-    const raw = bidRaw(st, me);
-    const won = st.trick_wins[me] ?? 0;
-    you.textContent = `You ${typeof raw === "number" ? `${won}/${raw}` : won}`;
+  if (S.selected != null && !legalMoves.includes(S.selected)) S.selected = null;
+  safeRender("hand", () => {
+    const hand = $("hand");
+    const panel = $("hand-panel");
+    if (!hand || !panel) return;
+    // Keep the player's hand visible through bidding, play, trick hold, and round pause.
+    const showHand = !isLobby && handCards.length > 0;
+    panel.classList.toggle("hidden", !showHand);
+    hand.classList.toggle("my-turn", myTurn);
+    hand.classList.toggle("view-only", !myTurn || st.phase === "bidding" || !!st.round_pause);
+    const slot = $("play-slot");
+    slot?.classList.toggle("hidden", !myTurn);
+    slot?.classList.toggle("active", myTurn && S.selected != null);
+    hand.innerHTML = handCards.map((c, i) => {
+      const legal = myTurn && legalMoves.includes(i);
+      const cls = [
+        !myTurn ? "" : (legal ? "legal" : "illegal"),
+        myTurn && legal && S.selected === i ? "lifted selected" : "",
+      ].join(" ");
+      const attrs = `data-card="${i}" title="${cardName(c)}"${legal ? "" : ` aria-disabled="true"`}`;
+      return cardHTML(c, { cls, attrs });
+    }).join("");
+    layoutFan(hand);
+    bindHandGestures(hand, myTurn);
+    const playBtn = $("btn-play");
+    if (playBtn) {
+      playBtn.classList.toggle("hidden", !(myTurn && S.selected != null) || isCompact());
+      playBtn.textContent = S.selected != null ? `Play ${cardName(handCards[S.selected])}` : "Play card";
+    }
+    const you = $("you-chip");
+    const showYou = showHand && !isLobby && st.phase !== "bidding"
+      && !(st.phase === "playing" && st.current_player === me);
+    you?.classList.toggle("hidden", !showYou);
+    if (showYou && you) {
+      const raw = bidRaw(st, me);
+      const won = trickWins[me] ?? 0;
+      you.textContent = `You ${typeof raw === "number" ? `${won}/${raw}` : won}`;
+    }
+  });
+
+  if (showTable) {
+    // Opponent strip first — survives seat/CSS failures and desktop "Request Desktop Website".
+    safeRender("opp-rail", () => renderOppRail(st, true));
+    safeRender("seats", () => renderSeats(st, compact));
+    safeRender("trump-spot", () => renderTrumpSpot(st));
+    safeRender("center-trick", () => {
+      if (pausing) {
+        renderCenter(st);
+        renderTrick(st, compact);
+      } else if (st.phase === "round_over" || localRoundScores) {
+        const tricks = $("trick-area");
+        const center = $("table-center");
+        if (tricks) tricks.innerHTML = "";
+        if (center) center.innerHTML = roundSummaryHTML(st);
+      } else {
+        renderCenter(st);
+        renderTrick(st, compact);
+      }
+    });
+    safeRender("lead", () => renderLeadChip(st));
+    safeRender("turn-banner", () => renderTurnBanner(st));
+  } else {
+    $("opp-rail")?.classList.add("hidden");
+    $("lead-chip")?.classList.add("hidden");
+    $("turn-banner")?.classList.add("hidden");
+    $("play-slot")?.classList.add("hidden");
   }
 
-  $("gameover-panel").classList.toggle("hidden", !over);
-  if (over) renderGameOver(st);
+  $("gameover-panel")?.classList.toggle("hidden", !over);
+  if (over) safeRender("gameover", () => renderGameOver(st));
 
-  renderScores(st);
-  maybeRefreshTeamScores(st);
+  safeRender("scores", () => renderScores(st));
+  safeRender("team-scores", () => maybeRefreshTeamScores(st));
 }
 
 /* ----- actions ----- */
@@ -1044,14 +1104,15 @@ $("btn-ready").onclick = async () => {
 
 /* ----- lobby: league link + custom teams ----- */
 function setSheet(kind, open) {
-  $(`${kind}-panel`).classList.toggle("hidden", !open);
+  $(`${kind}-panel`)?.classList.toggle("hidden", !open);
   $(`${kind}-scrim`)?.classList.toggle("hidden", !open);
   document.body.classList.toggle(`sheet-open-${kind}`, open);
 }
 
 function renderBidBar(st) {
-  const max = st.current_round;
+  const max = st.current_round | 0;
   const forbidden = (typeof st.forbidden_bid === "number") ? st.forbidden_bid : null;
+  if (typeof S.bidVal !== "number" || Number.isNaN(S.bidVal)) S.bidVal = 0;
   if (S.bidVal === forbidden) {
     S.bidVal = S.bidVal === 0 ? 1 : 0;
     if (S.bidVal === forbidden) S.bidVal = Math.min(max, S.bidVal + 1);
@@ -1065,30 +1126,43 @@ function renderBidBar(st) {
   const placed = Object.values(st.bids || {}).filter((b) => typeof b === "number");
   const total = placed.reduce((a, b) => a + b, 0);
   const open = st.bidding_mode !== "secret";
-  $("bid-info").textContent = `0–${max}`;
-  $("bid-total").innerHTML = `<span class="bt-label">Bids</span>
-    <span class="bt-val ${total > max ? "over" : ""}">${open ? total : "?"}<span class="bt-den">/${max}</span></span>`;
-  $("bid-others").innerHTML = st.players.map((name, i) => {
-    if (i === st.player_id) return "";
-    const raw = bidRaw(st, i);
-    const pending = raw === undefined;
-    const shown = pending ? "…" : (raw === null || !open ? "✓" : raw);
-    return `<span class="bid-other ${pending ? "pending" : ""}"><span class="bo-name">${esc(name)}</span><b class="bo-bid">${shown}</b></span>`;
-  }).join("");
+  const bidInfo = $("bid-info");
+  const bidTotal = $("bid-total");
+  const bidOthers = $("bid-others");
+  const bidNums = $("bid-nums");
+  const bidBtn = $("btn-bid");
+  if (bidInfo) bidInfo.textContent = `0–${max}`;
+  if (bidTotal) {
+    bidTotal.innerHTML = `<span class="bt-label">Bids</span>
+      <span class="bt-val ${total > max ? "over" : ""}">${open ? total : "?"}<span class="bt-den">/${max}</span></span>`;
+  }
+  if (bidOthers) {
+    bidOthers.innerHTML = (st.players || []).map((name, i) => {
+      if (i === st.player_id) return "";
+      const raw = bidRaw(st, i);
+      const pending = raw === undefined;
+      const shown = pending ? "…" : (raw === null || !open ? "✓" : raw);
+      return `<span class="bid-other ${pending ? "pending" : ""}"><span class="bo-name">${esc(name)}</span><b class="bo-bid">${shown}</b></span>`;
+    }).join("");
+  }
   const hookNote = forbidden != null
     ? `<div class="bid-hook-note">Hook: you can't bid <strong>${forbidden}</strong> (bids can't equal ${max} tricks).</div>`
     : "";
-  $("bid-nums").innerHTML = Array.from({ length: max + 1 }, (_, v) => {
-    const blocked = forbidden === v;
-    return `<button type="button" class="bid-num ${v === S.bidVal ? "selected" : ""} ${blocked ? "forbidden" : ""}" data-bid="${v}" ${blocked ? "disabled aria-disabled=\"true\" title=\"Hook rule — bids can't equal tricks\"" : ""}>${v}</button>`;
-  }).join("") + hookNote;
-  $("bid-nums").querySelectorAll(".bid-num").forEach((b) => {
-    if (b.disabled) return;
-    b.onclick = () => setBid(+b.dataset.bid);
-  });
-  $("btn-bid").textContent = `Lock ${S.bidVal}`;
-  $("btn-bid").disabled = forbidden != null && S.bidVal === forbidden;
-  const sel = $("bid-nums").querySelector(".bid-num.selected");
+  if (bidNums) {
+    bidNums.innerHTML = Array.from({ length: max + 1 }, (_, v) => {
+      const blocked = forbidden === v;
+      return `<button type="button" class="bid-num ${v === S.bidVal ? "selected" : ""} ${blocked ? "forbidden" : ""}" data-bid="${v}" ${blocked ? "disabled aria-disabled=\"true\" title=\"Hook rule — bids can't equal tricks\"" : ""}>${v}</button>`;
+    }).join("") + hookNote;
+    bidNums.querySelectorAll(".bid-num").forEach((b) => {
+      if (b.disabled) return;
+      b.onclick = () => setBid(+b.dataset.bid);
+    });
+  }
+  if (bidBtn) {
+    bidBtn.textContent = `Lock ${S.bidVal}`;
+    bidBtn.disabled = forbidden != null && S.bidVal === forbidden;
+  }
+  const sel = bidNums?.querySelector(".bid-num.selected");
   if (sel) try { sel.scrollIntoView({ inline: "center", block: "nearest" }); } catch { /* ignore */ }
 }
 
@@ -1109,12 +1183,20 @@ function renderTrumpBar(st) {
   });
 }
 
-function renderOppRail(st, compact) {
+function renderOppRail(st, _compact) {
+  // Always populate the opponent strip. CSS shows it below ~900px so a seat
+  // render failure (or iOS "Request Desktop Website") cannot blank opponents.
   const rail = $("opp-rail");
-  if (!compact) { rail.classList.add("hidden"); rail.innerHTML = ""; return; }
+  if (!rail) return;
+  const players = st.players || [];
+  const wins = Array.isArray(st.trick_wins) ? st.trick_wins : [];
+  if (players.length <= 1) {
+    rail.classList.add("hidden");
+    rail.innerHTML = "";
+    return;
+  }
   rail.classList.remove("hidden");
-  const n = st.players.length;
-  rail.innerHTML = st.players.map((name, i) => {
+  rail.innerHTML = players.map((name, i) => {
     if (i === st.player_id) return "";
     const raw = bidRaw(st, i);
     let stat = "–";
@@ -1124,7 +1206,7 @@ function renderOppRail(st, compact) {
       else if (raw === null) stat = "✓";
       else stat = String(raw);
     } else if (st.phase !== "waiting_trump" && st.phase !== "lobby") {
-      const won = st.trick_wins[i] ?? 0;
+      const won = wins[i] ?? 0;
       const bid = typeof raw === "number" ? raw : "?";
       stat = `${won}/${bid}`;
       if (typeof raw === "number") cls = won === raw ? "made" : (won > raw ? "over" : "");
@@ -1172,20 +1254,22 @@ $("btn-round-continue").onclick = () => {
 
 function renderLeadChip(st) {
   const el = $("lead-chip");
+  if (!el) return;
   const trick = st.current_trick || [];
   // Hide while a finished trick is held — next action is a fresh lead.
   if (st.phase !== "playing" || !trick.length || st.trick_complete || st.round_pause) {
     el.classList.add("hidden");
     return;
   }
-  const lead = trick[0][1];
-  if (lead.type !== "regular" || !lead.suit) { el.classList.add("hidden"); return; }
+  const lead = trick[0] && trick[0][1];
+  if (!lead || lead.type !== "regular" || !lead.suit) { el.classList.add("hidden"); return; }
   el.classList.remove("hidden");
   el.innerHTML = `Lead: <span class="${suitClass(lead.suit)}">${SUIT_SYM[lead.suit]} ${SUIT_NAME[lead.suit]}</span>`;
 }
 
 function renderTurnBanner(st) {
   const el = $("turn-banner");
+  if (!el) return;
   const me = st.player_id;
   const myTurn = st.phase === "playing" && st.current_player === me;
   if (!myTurn) { el.classList.add("hidden"); el.innerHTML = ""; return; }
@@ -1200,7 +1284,8 @@ function renderTurnBanner(st) {
     main = "Your lead";
   }
   const raw = bidRaw(st, me);
-  const won = st.trick_wins[me] ?? 0;
+  const wins = Array.isArray(st.trick_wins) ? st.trick_wins : [];
+  const won = wins[me] ?? 0;
   el.classList.remove("hidden");
   el.innerHTML = `<span class="tb-main">${main}</span>
     <span class="tb-you">You ${typeof raw === "number" ? `${won}/${raw}` : won}</span>`;
@@ -1214,12 +1299,12 @@ function bindHandGestures(hand, myTurn) {
     const i = parseInt(el.dataset.card, 10);
     el.addEventListener("click", () => {
       if (S._dragPlayed) { S._dragPlayed = false; return; }
-      if (!(myTurn && S.state.legal_moves.includes(i))) return;
+      if (!(myTurn && (S.state.legal_moves || []).includes(i))) return;
       if (S.selected === i) { S.selected = null; playCard(i); return; }
       S.selected = i;
       renderGame();
     }, { signal });
-    if (!(myTurn && S.state.legal_moves.includes(i))) return;
+    if (!(myTurn && (S.state.legal_moves || []).includes(i))) return;
     let startY = 0, startX = 0, dragging = false, ghost = null;
     const onDown = (ev) => {
       const pt = ev.touches ? ev.touches[0] : ev;
@@ -1591,10 +1676,6 @@ $("btn-copy-link").onclick = async () => {
   await copyText(joinUrl(S.session.game_id), "Join link copied");
 };
 $("btn-share-link").onclick = () => shareOrCopyJoinLink();
-$("g-room").onclick = async () => {
-  if (!S.session) return;
-  await copyText(joinUrl(S.session.game_id), "Join link copied");
-};
 
 let resizeRaf = 0;
 window.addEventListener("resize", () => {

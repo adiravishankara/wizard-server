@@ -1,0 +1,27 @@
+{
+  "name": "wizard-server",
+  "version": "1.0.0",
+  "description": "A FastAPI + WebSocket server for the Wizard card game, with a browser UI so friends can open one URL and play together.",
+  "main": "index.js",
+  "directories": {
+    "test": "tests"
+  },
+  "scripts": {
+    "test": "node tests/test_render_game_smoke.mjs",
+    "test:smoke": "node tests/test_render_game_smoke.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/adiravishankara/wizard-server.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/adiravishankara/wizard-server/issues"
+  },
+  "homepage": "https://github.com/adiravishankara/wizard-server#readme",
+  "devDependencies": {
+    "jsdom": "^24.1.3"
+  }
+}

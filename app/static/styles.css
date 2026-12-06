@@ -1166,7 +1166,10 @@ table.rt { width: 100%; border-collapse: separate; border-spacing: 0; font-varia
 .play-slot.drag-over { background: color-mix(in srgb, var(--accent) 22%, transparent); transform: translate(-50%, -50%) scale(1.04); }
 
 .opp-rail {
-  display: none; gap: 8px; justify-content: space-around; align-items: flex-start;
+  /* Always flex when not .hidden — do not gate on max-width. iOS "Request Desktop
+     Website" reports ~980px, which used to hide this rail while mobile CSS also
+     hid table seats → empty opponents. */
+  display: flex; gap: 8px; justify-content: space-around; align-items: flex-start;
   padding: 2px 4px 8px; overflow-x: auto;
 }
 .opp-pill {
@@ -1416,7 +1419,7 @@ body.bidding .bid-bar { margin-bottom: 2px; }
   .sheet-handle { display: none; }
 }
 @media (max-width: 640px) {
-  .opp-rail { display: flex; }
+  .opp-rail:not(.hidden) { display: flex; }
   .table .seat:not(.me) { display: none; }
   .table .seat.me { display: none; }
   .status-line { display: none; }
