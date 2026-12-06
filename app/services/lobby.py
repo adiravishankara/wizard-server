@@ -20,6 +20,8 @@ class LobbyMeta:
     expected: List[str] = field(default_factory=list)  # previous game's players (on a rematch)
     rematch_id: Optional[str] = None          # next game id (on a finished game)
     rematch_tokens: Dict[str, str] = field(default_factory=dict)  # old token -> token in rematch
+    practice: bool = False
+    practice_bots: List[int] = field(default_factory=list)  # seat indexes
 
 
 _meta: Dict[str, LobbyMeta] = {}

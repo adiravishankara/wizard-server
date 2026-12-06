@@ -4,7 +4,7 @@ from pydantic import BaseModel
 import uuid
 
 from app.models.game import BiddingMode, CardType
-from app.services import game_flow, game_log
+from app.services import game_flow, game_log, practice_bots
 from app.services.connection_manager import manager
 from app.services.game_store import games
 from app.services.league_links import carry_link, remap_link_seats
@@ -21,6 +21,7 @@ async def _broadcast(game_id: str, game) -> None:
 
 
 game_flow.bind_broadcast(_broadcast)
+practice_bots.bind_broadcast(_broadcast)
 
 
 def _norm_id(game_id: str) -> str:
@@ -31,6 +32,7 @@ class JoinRequest(BaseModel):
     name: str
     game_id: Optional[str] = None
     bidding_mode: BiddingMode = BiddingMode.SEQUENTIAL
+    hook_rule: bool = False
 
 class RejoinRequest(BaseModel):
     game_id: str
@@ -49,6 +51,7 @@ class LobbySettingsRequest(BaseModel):
     token: str
     shuffle_on_start: Optional[bool] = None
     bidding_mode: Optional[BiddingMode] = None
+    hook_rule: Optional[bool] = None
 
 
 class ActionRequest(BaseModel):
@@ -56,6 +59,53 @@ class ActionRequest(BaseModel):
     action: str # "bid", "play", "choose_trump"
     value: int # bid amount or card index
     suit: Optional[str] = None # for choosing trump
+
+
+class PracticeRequest(BaseModel):
+    name: str = "You"
+    bidding_mode: BiddingMode = BiddingMode.SEQUENTIAL
+    hook_rule: bool = False
+    cards: int = 5
+
+
+@router.post("/practice")
+async def start_practice(request: PracticeRequest):
+    """Solo 5-card (default) practice hand vs two simple bots."""
+    cards = int(request.cards or 5)
+    if cards < 1 or cards > 10:
+        raise HTTPException(status_code=400, detail="Practice hand size must be 1–10")
+    game_id = allocate_room_code(games.keys())
+    mode = getattr(request.bidding_mode, "value", request.bidding_mode)
+    game = TrackedWizardGame(game_id, request.bidding_mode)
+    game.state.hook_rule = bool(request.hook_rule) or mode == "canadian"
+    human_name = (request.name or "You").strip() or "You"
+    human_idx = game.add_player(human_name)
+    bot_seats = []
+    for bot in ("East Bot", "West Bot"):
+        bot_seats.append(game.add_player(bot))
+    games[game_id] = game
+    human_token = str(uuid.uuid4())
+    game.state.player_tokens[human_token] = human_idx
+    meta = get_meta(game_id)
+    meta.host_token = human_token
+    meta.practice = True
+    meta.practice_bots = bot_seats
+    game_flow.on_game_created(game_id, human_name, mode)
+    if not game.start_game(start_round=cards):
+        games.pop(game_id, None)
+        raise HTTPException(status_code=400, detail="Could not start practice hand")
+    game_flow.on_round_start(game_id, game)
+    await manager.broadcast_state(game_id, game)
+    await practice_bots.kick(game_id, game)
+    return {
+        "game_id": game_id,
+        "player_id": human_idx,
+        "token": human_token,
+        "name": human_name,
+        "practice": True,
+        "cards": cards,
+    }
+
 
 @router.post("/join")
 async def join_game(request: JoinRequest):
@@ -77,6 +127,8 @@ async def join_game(request: JoinRequest):
     game_id = allocate_room_code(games.keys())
     mode = getattr(request.bidding_mode, "value", request.bidding_mode)
     game = TrackedWizardGame(game_id, request.bidding_mode)
+    # Canadian always has the hook; other modes honor the create-time toggle.
+    game.state.hook_rule = bool(request.hook_rule) or mode == "canadian"
     player_idx = game.add_player(request.name)
     games[game_id] = game
 
@@ -192,10 +244,16 @@ async def lobby_settings(game_id: str, request: LobbySettingsRequest):
         meta.shuffle_on_start = request.shuffle_on_start
     if request.bidding_mode is not None:
         game.state.bidding_mode = request.bidding_mode
+    if request.hook_rule is not None:
+        mode = getattr(game.state.bidding_mode, "value", game.state.bidding_mode)
+        game.state.hook_rule = bool(request.hook_rule) or mode == "canadian"
     await manager.broadcast_state(game_id, game)
     return {
         "shuffle_on_start": meta.shuffle_on_start,
         "bidding_mode": getattr(game.state.bidding_mode, "value", game.state.bidding_mode),
+        "hook_rule": bool(getattr(game.state, "hook_rule", False)) or (
+            getattr(game.state.bidding_mode, "value", game.state.bidding_mode) == "canadian"
+        ),
     }
 
 
@@ -234,6 +292,7 @@ async def create_rematch(game_id: str, request: RematchRequest):
     if new is None:
         new_id = allocate_room_code(games.keys())
         new = TrackedWizardGame(new_id, old.state.bidding_mode)
+        new.state.hook_rule = bool(getattr(old.state, "hook_rule", False))
         games[new_id] = new
         new_meta = get_meta(new_id)
         new_meta.rematch_of = game_id
@@ -263,11 +322,23 @@ async def player_ready(game_id: str, request: ActionRequest):
     game = games[game_id]
     name = game_log.player_name(game, request.player_id)
     try:
+        # Ready is allowed while the server still shows round_complete pause;
+        # the engine phase is already round_over.
+        if game_flow.get_flow(game_id).stage == "round_complete":
+            # Cancel the pause timer so a concurrent finish cannot clobber the
+            # next deal after everyone readies early.
+            st = game_flow.get_flow(game_id)
+            game_flow._cancel_task(st)
+            game_flow.clear_hold(game_id)
+            st.stage = "round_over"
+            st.ends_at = None
+            st.pending_phase = None
         if game.player_ready(request.player_id):
             phase = phase_of(game)
             if phase != "round_over":
                 game_flow.on_round_start(game_id, game)
             await manager.broadcast_state(game_id, game)
+            await practice_bots.kick(game_id, game)
             return {"status": "success"}
         raise HTTPException(status_code=400, detail="Not in round over phase or invalid player")
     except HTTPException:
@@ -349,10 +420,10 @@ async def game_action(game_id: str, request: ActionRequest):
             else:
                 players = game.state.players
                 chooser = (
-                    players[(game.state.dealer_idx - 1) % len(players)]
-                    if players else "the player right of the dealer"
+                    players[game.state.dealer_idx]
+                    if players else "the dealer"
                 )
-                error_detail = f"Only {chooser} can choose trump, and it must be a valid suit."
+                error_detail = f"Only {chooser} (dealer) can choose trump, and it must be a valid suit."
         else:
             error_detail = f"Unknown action: {request.action}"
     except HTTPException:
@@ -369,6 +440,7 @@ async def game_action(game_id: str, request: ActionRequest):
 
     if success:
         await manager.broadcast_state(game_id, game)
+        await practice_bots.kick(game_id, game)
         return {"status": "success"}
     game_log.warning(
         "action rejected",

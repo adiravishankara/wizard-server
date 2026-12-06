@@ -1,7 +1,6 @@
-"""Trump flips: Wizard → player to the right of the dealer chooses; Jester → no trump.
+"""Trump flips: Wizard → dealer chooses; Jester → no trump.
 
-Seat indices increase to the dealer's left (dealer + 1 bids first), so the
-player to the right of the dealer is (dealer - 1) % n.
+Seat indices increase to the dealer's left (dealer + 1 bids first).
 """
 import pytest
 
@@ -34,24 +33,22 @@ def _wizard_flip(game):
 
 
 @pytest.mark.parametrize("n,dealer", [(3, 0), (3, 1), (3, 2), (5, 0), (5, 2), (5, 4)])
-def test_wizard_flip_right_of_dealer_chooses(n, dealer):
+def test_wizard_flip_dealer_chooses(n, dealer):
     game = _seat(n, dealer)
     _deal_until(game, _wizard_flip)
-    right = (dealer - 1) % n
     left = (dealer + 1) % n
+    right = (dealer - 1) % n
 
-    assert game.state.current_player == right
-    if dealer == 0:
-        assert right == n - 1
+    assert game.state.current_player == dealer
 
-    assert game.choose_trump(dealer, "H") is False
+    assert game.choose_trump(right, "H") is False
     assert game.choose_trump(left, "S") is False
     for other in range(n):
-        if other != right:
+        if other != dealer:
             assert game.choose_trump(other, "D") is False
     assert game.state.phase == GamePhase.WAITING_TRUMP
 
-    assert game.choose_trump(right, "C") is True
+    assert game.choose_trump(dealer, "C") is True
     assert game.state.trump_suit == "C"
     assert game.state.phase == GamePhase.BIDDING
     assert game.state.current_player == left
@@ -61,10 +58,10 @@ def test_wizard_flip_right_of_dealer_chooses(n, dealer):
 def test_bidding_after_trump_choice_starts_left_of_dealer(n):
     game = _seat(n, 0)
     _deal_until(game, _wizard_flip)
-    assert game.choose_trump(n - 1, "H")
+    assert game.choose_trump(0, "H")
     first = game.state.current_player
     assert first == 1
-    ok, err = game.submit_bid(n - 1, 0)
+    ok, err = game.submit_bid(0, 0)
     assert not ok
     ok, err = game.submit_bid(first, 0)
     assert ok, err
@@ -72,13 +69,13 @@ def test_bidding_after_trump_choice_starts_left_of_dealer(n):
 
 
 @pytest.mark.parametrize("n", [3, 5])
-def test_wire_state_names_right_of_dealer_as_chooser(n):
+def test_wire_state_names_dealer_as_chooser(n):
     game = _seat(n, 0)
     _deal_until(game, _wizard_flip)
     for viewer in range(n):
         view = player_state_dict(game, viewer)
         assert view["phase"] == "waiting_trump"
-        assert view["current_player"] == n - 1
+        assert view["current_player"] == 0
         assert view["dealer_idx"] == 0
         assert view["flip"]["kind"] == "wizard"
 
@@ -95,7 +92,7 @@ def test_wire_state_hides_stale_trump_while_choosing():
 def test_invalid_suit_rejected_for_chooser():
     game = _seat(3, 0)
     _deal_until(game, _wizard_flip)
-    assert game.choose_trump(2, "X") is False
+    assert game.choose_trump(0, "X") is False
     assert game.state.phase == GamePhase.WAITING_TRUMP
 
 

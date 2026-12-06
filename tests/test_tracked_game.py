@@ -51,10 +51,12 @@ def test_view_exposes_counts_history_and_ready():
     assert len(game.history) == 1
     entry = game.history[0]
     assert entry["round"] == 1 and entry["cards_dealt"] == 1
+    # History records the dealer of the completed hand (before rotation).
     assert entry["dealer"] == (game.state.dealer_idx - 1) % 3
     assert entry["trump_source"] in {"flip", "wizard", "jester"}
     if entry["trump_source"] == "wizard":
-        assert entry["trump"] == "S" and entry["trump_chosen_by"] == (entry["dealer"] - 1) % 3
+        assert entry["trump"] == "S"
+        assert entry["trump_chosen_by"] == entry["dealer"]
     assert entry["scores"] == game.state.scores
     assert sum(entry["tricks"]) == 1
     game.player_ready(1)

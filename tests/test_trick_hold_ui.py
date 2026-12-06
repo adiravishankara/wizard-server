@@ -86,12 +86,15 @@ def test_mobile_ui_contracts_menu_hand_trump():
     assert 'id="hand-panel" class="hand-dock"' in html
     assert "function setMenuOpen" in js
     assert "syncMenuRoom" in js
-    assert "Flipped trump card is intentionally not shown" in js
+    assert "Table trump/deck chip removed" in js
     assert "Keep the player's hand visible through bidding" in js
     assert "hand-dock" in css
     assert ".menu-btn" in css
     assert ".round-pause" in css
     assert "st.round_pause) ? (st.current_trick" in js
+    assert 'id="trump-spot"' not in html
+    assert 'id="menu-theme-light"' in html
+    assert 'class="theme-toggle"' not in html.split('id="app-menu"')[0]  # theme only in menu
 
 
 def test_team_scores_poll_skipped_without_league(client):

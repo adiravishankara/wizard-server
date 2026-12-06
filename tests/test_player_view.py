@@ -96,7 +96,7 @@ def test_infer_flip_wizard_waiting_trump():
     assert flip["kind"] == "wizard"
     view = player_state_dict(game, 1)
     assert view["flip"]["kind"] == "wizard"
-    assert view["current_player"] == (game.state.dealer_idx - 1) % 3
+    assert view["current_player"] == game.state.dealer_idx
 
 
 def test_infer_flip_jester_is_no_trump():
