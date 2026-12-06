@@ -175,7 +175,8 @@ def test_game_over_and_lobby_ui_hooks_are_served(client):
     html = client.get("/").text
     for el in ("go-chart", "go-rematch", "btn-shuffle", "shuffle-on-start", "lobby-waiting",
                "lobby-code", "lobby-mode", "lobby-join-link", "btn-copy-link", "btn-share-link",
-               "join-link-panel", "btn-jl-join", "play-slot", "turn-banner", "bid-nums", "suit-rows",
+               "join-link-panel", "btn-jl-join", "play-slot", "turn-banner", "bid-nums", "suit-chips",
+               "menu-nav-howto", "new-hook",
                '<script src="/static/chart.js">'):
         assert el in html
     chart = client.get("/static/chart.js")

@@ -48,6 +48,8 @@ class GameState(BaseModel):
     game_id: str
     players: List[str] = [] # names
     bidding_mode: BiddingMode = BiddingMode.SEQUENTIAL
+    # When True, the dealer's bid cannot make the bid total equal the card count.
+    hook_rule: bool = False
     scores: List[int] = []
     current_round: int = 1
     dealer_idx: int = 0
@@ -74,6 +76,7 @@ class PlayerState(BaseModel):
     current_round: int
     dealer_idx: int
     bidding_mode: BiddingMode
+    hook_rule: bool = False
     hand: List[Card]
     bids: Dict[int, Optional[int]] # Redacted bids if secret
     trump_suit: Optional[str]
@@ -84,6 +87,8 @@ class PlayerState(BaseModel):
     trick_wins: List[int]
     trick_count: Dict[int, int]
     legal_moves: List[int] = [] # Indices of cards in hand that are legal to play
+    # When set, this bid value is illegal for the dealer under the hook rule.
+    forbidden_bid: Optional[int] = None
     
     class Config:
         use_enum_values = True

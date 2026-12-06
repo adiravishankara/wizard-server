@@ -58,7 +58,7 @@ class TrackedWizardGame(WizardGame):
         return {
             "trump": self.state.trump_suit,
             "trump_source": source,
-            "trump_chosen_by": (self.state.dealer_idx - 1) % n if source == "wizard" and n else None,
+            "trump_chosen_by": self.state.dealer_idx if source == "wizard" and n else None,
         }
 
     def score_round(self):

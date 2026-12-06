@@ -27,11 +27,6 @@
       <button id="nav-games" class="nav-btn active">Games</button>
       <button id="nav-leagues" class="nav-btn">Leagues</button>
     </nav>
-    <div class="theme-toggle" role="group" aria-label="Theme">
-      <button type="button" id="theme-light" data-theme-pref="light">Light</button>
-      <button type="button" id="theme-dark" data-theme-pref="dark">Dark</button>
-      <button type="button" id="theme-system" data-theme-pref="system">System</button>
-    </div>
   </div>
   <button type="button" id="btn-menu" class="menu-btn" aria-label="Menu" aria-expanded="false" aria-controls="app-menu">☰</button>
 </header>
@@ -44,6 +39,7 @@
   <nav class="app-menu-nav">
     <button type="button" id="menu-nav-games" class="menu-link">Games</button>
     <button type="button" id="menu-nav-leagues" class="menu-link">Leagues</button>
+    <button type="button" id="menu-nav-howto" class="menu-link">How to play</button>
   </nav>
   <div class="app-menu-section">
     <span class="app-menu-label">Theme</span>
@@ -88,15 +84,16 @@
           <select id="new-bidding">
             <option value="sequential">Sequential (normal)</option>
             <option value="simultaneous">Simultaneous (home)</option>
-            <option value="secret">Blind / Canadian (bids hidden until end of hand)</option>
-            <option value="canadian">Canadian (last bidder can't even the total)</option>
+            <option value="secret">Blind (bids hidden until end of hand)</option>
+            <option value="canadian">Canadian (dealer can't even the total)</option>
           </select>
         </label>
+        <label class="check-toggle"><input type="checkbox" id="new-hook"><span>Hook rule — dealer can't make bids equal tricks</span></label>
         <button id="btn-create" class="primary">Create game</button>
       </div>
       <div class="card panel">
         <h2>Join game</h2>
-        <label>Game code <input id="join-code" placeholder="8-char code" maxlength="8"></label>
+        <label>Room code <input id="join-code" placeholder="brave-otter-lamp" maxlength="40" autocomplete="off" spellcheck="false" autocapitalize="none"></label>
         <label>Your name <input id="join-name" placeholder="e.g. Adi" maxlength="24" autocomplete="nickname"></label>
         <button id="btn-join" class="primary">Join game</button>
       </div>
@@ -174,7 +171,6 @@
         <div id="table" class="table">
           <div class="felt"></div>
           <div id="lead-chip" class="lead-chip hidden"></div>
-          <div id="trump-spot" class="trump-spot"></div>
           <div id="table-center" class="table-center"></div>
           <div id="play-slot" class="play-slot hidden" aria-hidden="true"><span>Play here</span></div>
           <div id="trick-area" class="trick-zone"></div>
@@ -185,11 +181,9 @@
 
       <div id="turn-banner" class="turn-banner hidden" role="status"></div>
 
-      <div id="trump-scrim" class="sheet-scrim hidden"></div>
-      <div id="trump-panel" class="sheet trump-sheet hidden" role="dialog" aria-label="Choose trump">
-        <div class="sheet-handle" aria-hidden="true"></div>
+      <div id="trump-panel" class="trump-bar hidden" role="region" aria-label="Choose trump">
         <div id="trump-hero" class="trump-hero"></div>
-        <div id="trump-actions" class="suit-rows"></div>
+        <div id="trump-actions" class="suit-chips"></div>
       </div>
 
       <div id="roundover-panel" class="action-bar hidden">
@@ -252,6 +246,26 @@
           <div id="team-scores"></div>
         </div>
       </aside>
+    </div>
+  </section>
+
+  <!-- ============ HOW TO PLAY ============ -->
+  <section id="view-howto" class="hidden">
+    <div class="card panel howto-panel">
+      <h1 class="howto-title">How to play Wizard</h1>
+      <p class="howto-lead">Trick-taking with Wizards and Jesters. Bid how many tricks you’ll take, then try to hit that number exactly.</p>
+      <ol class="howto-steps">
+        <li><strong>Deal.</strong> Round <em>n</em> deals <em>n</em> cards each. A card is flipped for trump (Wizard → dealer chooses; Jester → no trump).</li>
+        <li><strong>Bid.</strong> Starting left of the dealer, each player bids 0…n tricks. Optional <em>hook</em> rule: the dealer (last) can’t make the bid total equal n.</li>
+        <li><strong>Play.</strong> Left of dealer leads. Follow suit if you can. First Wizard wins the trick; else highest trump; else highest of the lead suit. Jester is always low.</li>
+        <li><strong>Score.</strong> Exact bid: 20 + 10×tricks. Miss: −10 per trick off.</li>
+      </ol>
+      <div class="howto-practice">
+        <h2>Practice hand</h2>
+        <p class="hint">One 5-card round against two simple bots. No account needed.</p>
+        <label>Your name <input id="practice-name" placeholder="e.g. Adi" maxlength="24" autocomplete="nickname"></label>
+        <button id="btn-practice" class="primary" type="button">Play practice round</button>
+      </div>
     </div>
   </section>
 

@@ -63,11 +63,27 @@ def drop_flow(game_id: str) -> None:
 def sync_stage_from_engine(game_id: str, game) -> FlowState:
     """Map engine phase → flow stage when not in a timed pause."""
     st = get_flow(game_id)
+    phase = phase_of(game)
+    # If the engine already advanced (ready → next deal), drop stale pause stages
+    # so clients never stay stuck on round_complete / trick_complete.
+    if st.stage == "round_complete" and phase not in ("round_over", "game_over"):
+        _cancel_task(st)
+        clear_hold(game_id)
+        st.stage = phase
+        st.ends_at = None
+        st.pending_phase = None
+        return st
+    if st.stage == "trick_complete" and phase != "playing":
+        _cancel_task(st)
+        clear_hold(game_id)
+        st.stage = phase
+        st.ends_at = None
+        st.pending_phase = None
+        return st
     if st.stage in ("trick_complete", "round_complete") and st.ends_at and time.time() < st.ends_at:
         return st
     if st.stage == "round_complete" and st.pending_phase:
         return st
-    phase = phase_of(game)
     if st.stage == "trick_complete" and get_hold(game_id):
         # Hold until next lead; stay trick_complete for the wire.
         return st

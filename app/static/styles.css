@@ -1448,11 +1448,8 @@ body.bidding .bid-bar { margin-bottom: 2px; }
   .g-info-pill { padding: 4px 9px; font-size: 12px; }
 }
 .menu-btn {
-  display: none; place-items: center; width: 40px; height: 40px; padding: 0;
+  display: grid; place-items: center; width: 40px; height: 40px; padding: 0;
   font-size: 20px; border-radius: 10px; margin-left: auto;
-}
-@media (max-width: 640px) {
-  .menu-btn { display: grid; }
 }
 .game-info { display: inline-flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; }
 .menu-scrim {
@@ -1480,7 +1477,11 @@ body.bidding .bid-bar { margin-bottom: 2px; }
 .menu-theme { width: 100%; }
 .menu-theme button { flex: 1; }
 .menu-room-code {
-  display: block; font-size: 22px; font-weight: 900; letter-spacing: .06em; margin-bottom: 6px;
+  display: block; font-size: 18px; font-weight: 900; letter-spacing: .04em; margin-bottom: 6px;
+  word-break: break-word;
+}
+.game-code, #g-code, #lobby-code {
+  font-variant-ligatures: none; letter-spacing: .02em;
 }
 .menu-join-link {
   display: block; font-size: 12px; color: var(--accent); font-weight: 650;
@@ -1497,9 +1498,42 @@ body.bidding .bid-bar { margin-bottom: 2px; }
   font-variant-numeric: tabular-nums; font-weight: 900; color: var(--accent); min-width: 2ch;
 }
 @media (min-width: 641px) {
-  .menu-btn { display: none !important; }
+  .menu-btn { display: grid; }
   .desktop-only { display: inline-flex; }
 }
+.trump-bar {
+  display: flex; flex-direction: column; gap: 10px;
+  margin: 0 0 8px; padding: 10px 12px; border-radius: 16px;
+  background: var(--card); border: 1px solid var(--border);
+  position: sticky; bottom: 140px; z-index: 26;
+}
+.trump-bar .trump-hero {
+  display: flex; align-items: center; gap: 12px; margin: 0;
+}
+.trump-bar .trump-hero-kicker { margin: 0; font-size: 12px; color: var(--muted); font-weight: 700; }
+.trump-bar .trump-hero-title { margin: 2px 0 0; font-size: 18px; }
+.trump-bar .flip-sm { --cw: 44px; }
+.suit-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.suit-chip {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 10px 14px; border-radius: 12px; font-weight: 750;
+  border: 1px solid var(--border); background: var(--card2);
+}
+.suit-chip .sr-icon { font-size: 18px; }
+.bid-num.forbidden { opacity: .35; text-decoration: line-through; cursor: not-allowed; }
+.bid-hook-note {
+  flex: 1 1 100%; font-size: 12px; color: var(--muted); font-weight: 650; padding: 4px 2px 0;
+}
+.howto-panel { max-width: 640px; margin: 0 auto; }
+.howto-title { font-family: Fraunces, Georgia, serif; font-size: 32px; margin: 0 0 8px; }
+.howto-lead { color: var(--muted); margin: 0 0 16px; line-height: 1.45; }
+.howto-steps { margin: 0 0 22px; padding-left: 1.2em; line-height: 1.55; }
+.howto-steps li { margin: 0 0 10px; }
+.howto-practice {
+  padding-top: 14px; border-top: 1px solid var(--border);
+}
+.lobby-hook-row { margin: 10px 0 4px; }
+.menu-link.active { background: var(--accent-soft); color: var(--text); border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
 @media (prefers-reduced-motion: reduce) {
   .sheet, .hand .pcard, .trick-zone .tcard { animation: none !important; transition: none !important; }
 }

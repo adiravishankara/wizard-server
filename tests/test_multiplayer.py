@@ -74,9 +74,8 @@ def maybe_choose_trump(http, players):
     state = players[0].state
     if state["phase"] != "waiting_trump":
         return
-    n = len(state["players"])
     chooser = state["current_player"]
-    assert chooser == (state["dealer_idx"] - 1) % n
+    assert chooser == state["dealer_idx"]
     res = http.post(
         f"/api/game/{state['game_id']}/action",
         json={
@@ -110,7 +109,9 @@ def assert_secret_revealed(players):
 
 def bid_all(http, players, mode):
     game_id = players[0].game_id
-    if mode in ("simultaneous", "secret"):
+    hook = bool(players[0].state.get("hook_rule")) or mode == "canadian"
+    # Hook forces ordered bidding (dealer last) even for simultaneous/secret.
+    if mode in ("simultaneous", "secret") and not hook:
         for player in reversed(players):
             assert player.state["phase"] == "bidding"
             res = http.post(
@@ -125,9 +126,14 @@ def bid_all(http, players, mode):
 
     while players[0].state["phase"] == "bidding":
         current = players[0].state["current_player"]
+        actor = by_id(players, current)
+        forbidden = actor.state.get("forbidden_bid")
+        bid = 0
+        if forbidden == 0:
+            bid = 1 if players[0].state["current_round"] >= 1 else 0
         res = http.post(
             f"/api/game/{game_id}/action",
-            json={"player_id": current, "action": "bid", "value": 0},
+            json={"player_id": current, "action": "bid", "value": bid},
         )
         assert res.status_code == 200, res.text
         drain(players)
@@ -227,9 +233,11 @@ def test_health_and_index(client):
     home = client.get("/")
     assert home.status_code == 200
     assert "Wizard" in home.text
-    assert "Blind / Canadian" in home.text
-    assert 'id="theme-light"' in home.text
-    assert 'id="theme-dark"' in home.text
+    assert 'id="menu-theme-light"' in home.text
+    assert 'id="menu-theme-dark"' in home.text
+    assert 'id="menu-nav-howto"' in home.text
+    assert 'id="new-hook"' in home.text
+    assert 'id="trump-spot"' not in home.text
     assert 'id="status-line"' in home.text
     assert 'id="btn-play"' in home.text
 
@@ -240,7 +248,8 @@ def test_create_game_exposes_all_existing_modes(client):
     assert 'value="simultaneous"' in html
     assert 'value="secret"' in html
     assert 'value="canadian"' in html
-    assert "Blind / Canadian (bids hidden until end of hand)" in html
+    assert "Hook rule" in html
+    assert "How to play" in html
 
 
 def test_three_player_sequential(live_server):

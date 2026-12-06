@@ -27,6 +27,7 @@ from app.models.league import (
     TeamScore,
 )
 from app.services.game_store import games
+from app.services.room_codes import normalize_room_code
 from app.services.league_stats import (
     finalize_record,
     player_leaderboard,
@@ -139,13 +140,15 @@ def _get_league_or_404(league_id: str) -> League:
 
 
 def _live_game_or_404(game_id: str):
-    game = games.get(game_id)
+    """Return ``(normalized_id, game)`` or raise 404."""
+    gid = normalize_room_code(game_id)
+    game = games.get(gid) if gid else None
     if not game:
         raise HTTPException(
             status_code=404,
             detail="Game not found (games are in-memory; it may have ended or the server restarted)",
         )
-    return game
+    return gid, game
 
 
 def _clean_name(raw: str, what: str) -> str:
@@ -472,13 +475,13 @@ def remove_from_roster(league_id: str, team_id: str, player_id: str):
 # ---------- live games: seat links, teams, team scores ----------
 @router.get("/games/{game_id}/link", response_model=LinkOut)
 def get_game_link(game_id: str):
-    game = _live_game_or_404(game_id)
+    game_id, game = _live_game_or_404(game_id)
     return _link_out(game, store.get_link(game_id))
 
 
 @router.get("/games/{game_id}/link/suggest", response_model=LinkOut)
 def suggest_game_link(game_id: str, league_id: str):
-    game = _live_game_or_404(game_id)
+    game_id, game = _live_game_or_404(game_id)
     league = _get_league_or_404(league_id)
     seats = suggest_seats(game.state.players, league)
     preview = GameLink(game_id=game_id, league_id=league.id, seat_players=seats,
@@ -488,7 +491,7 @@ def suggest_game_link(game_id: str, league_id: str):
 
 @router.put("/games/{game_id}/link", response_model=LinkOut)
 def set_game_link(game_id: str, req: LinkRequest):
-    game = _live_game_or_404(game_id)
+    game_id, game = _live_game_or_404(game_id)
     current = store.get_link(game_id)
     if current and current.recorded_record_id:
         raise HTTPException(status_code=400, detail="This game is already recorded to a league")
@@ -521,7 +524,7 @@ def set_game_link(game_id: str, req: LinkRequest):
 @router.post("/games/{game_id}/teams", response_model=List[GameTeam])
 def assign_teams_to_game(game_id: str, req: AssignTeamsRequest):
     """Game-local custom teams by seat (used when the game is not linked to a league)."""
-    game = _live_game_or_404(game_id)
+    game_id, game = _live_game_or_404(game_id)
     num_players = len(game.state.players)
 
     league = store.get_league(req.league_id) if req.league_id else None
@@ -560,13 +563,13 @@ def assign_teams_to_game(game_id: str, req: AssignTeamsRequest):
 
 @router.get("/games/{game_id}/teams", response_model=List[GameTeam])
 def get_game_teams(game_id: str):
-    _live_game_or_404(game_id)
+    game_id, _game = _live_game_or_404(game_id)
     return store.get_game_teams(game_id)
 
 
 @router.get("/games/{game_id}/team-scores", response_model=List[TeamScore])
 def get_team_scores(game_id: str):
-    game = _live_game_or_404(game_id)
+    game_id, game = _live_game_or_404(game_id)
     return compute_team_scores(game, store.get_game_teams(game_id))
 
 
@@ -574,15 +577,15 @@ def get_team_scores(game_id: str):
 @router.post("/leagues/{league_id}/record", response_model=LeagueGameRecord)
 def record_game_result(league_id: str, req: RecordGameRequest):
     league = _get_league_or_404(league_id)
-    game = _live_game_or_404(req.game_id)
+    game_id, game = _live_game_or_404(req.game_id)
 
     if game.state.phase != "game_over":
         raise HTTPException(
             status_code=400, detail="Game is not over yet; record it after GAME_OVER"
         )
-    if any(r.game_id == req.game_id for r in league.games):
+    if any(r.game_id == game_id for r in league.games):
         raise HTTPException(status_code=400, detail="Game already recorded")
-    link = store.get_link(req.game_id)
+    link = store.get_link(game_id)
     if link and link.recorded_record_id:
         raise HTTPException(status_code=400, detail="Game already recorded to a league")
     if link and link.league_id and link.league_id != league_id:
@@ -596,7 +599,8 @@ def record_game_result(league_id: str, req: RecordGameRequest):
     record = record_from_game(game, league, seats, teams)
     store.add_record(league_id, record)
 
-    link = link or GameLink(game_id=req.game_id)
+    link = link or GameLink(game_id=game_id)
+    link.game_id = game_id
     link.league_id = league_id
     link.seat_players = seats
     link.teams = teams

@@ -34,14 +34,17 @@ class WizardGame:
             self.next_round()
         return True
 
-    def start_game(self):
+    def start_game(self, start_round: int = 1):
         num_players = len(self.state.players)
         if num_players < 3:
             return False
-        
+        max_round = self.MAX_ROUNDS_MAP.get(num_players, 20)
+        if not (1 <= start_round <= max_round):
+            return False
+
         self.state.scores = [0] * num_players
         self.state.trick_wins = [0] * num_players
-        self.state.current_round = 1
+        self.state.current_round = start_round
         self.state.dealer_idx = random.randint(0, num_players - 1)
         self.next_round()
         return True
@@ -87,8 +90,8 @@ class WizardGame:
                 self.state.phase = GamePhase.BIDDING
             elif trump_card.type == CardType.WIZARD:
                 self.state.phase = GamePhase.WAITING_TRUMP
-                # House rule: player to the right of the dealer picks trump
-                self.state.current_player = (self.state.dealer_idx - 1) % num_players
+                # Dealer chooses trump when a Wizard is flipped.
+                self.state.current_player = self.state.dealer_idx
             else:
                 self.state.trump_suit = trump_card.suit
                 self.state.phase = GamePhase.BIDDING
@@ -97,49 +100,83 @@ class WizardGame:
             self.state.phase = GamePhase.BIDDING
 
     def choose_trump(self, player_idx: int, suit: str):
-        chooser_idx = (self.state.dealer_idx - 1) % len(self.state.players)
-        if self.state.phase != GamePhase.WAITING_TRUMP or player_idx != chooser_idx:
+        if self.state.phase != GamePhase.WAITING_TRUMP or player_idx != self.state.dealer_idx:
             return False
         if suit not in self.SUITS:
             return False
         self.state.trump_suit = suit
         self.state.phase = GamePhase.BIDDING
+        # Left of dealer bids first; dealer bids last.
         self.state.current_player = (self.state.dealer_idx + 1) % len(self.state.players)
         return True
+
+    def hook_enabled(self) -> bool:
+        mode = self.state.bidding_mode
+        # Canadian always includes the hook; other modes opt in via hook_rule.
+        if mode == BiddingMode.CANADIAN or mode == "canadian":
+            return True
+        return bool(getattr(self.state, "hook_rule", False))
+
+    def forbidden_dealer_bid(self) -> Optional[int]:
+        """Bid value the dealer may not choose under the hook rule, if determined."""
+        if not self.hook_enabled():
+            return None
+        num_players = len(self.state.players)
+        if len(self.state.bids) != num_players - 1:
+            return None
+        if self.state.dealer_idx in self.state.bids:
+            return None
+        others = sum(self.state.bids.values())
+        banned = self.state.current_round - others
+        if 0 <= banned <= self.state.current_round:
+            return banned
+        return None
 
     def submit_bid(self, player_idx: int, bid: int) -> tuple[bool, str]:
         if self.state.phase != GamePhase.BIDDING:
             return False, "Not in bidding phase"
-        
-        # Sequential/Canadian enforcement
-        if self.state.bidding_mode in [BiddingMode.SEQUENTIAL, BiddingMode.CANADIAN]:
+
+        hook = self.hook_enabled()
+        # With hook (or sequential/canadian), bids go left-of-dealer → … → dealer last.
+        ordered = self.state.bidding_mode in [BiddingMode.SEQUENTIAL, BiddingMode.CANADIAN] or hook
+        if ordered:
             if player_idx != self.state.current_player:
                 return False, f"Not your turn to bid. Waiting for {self.state.players[self.state.current_player]}"
-        
+
         # Prevent double bidding
         if player_idx in self.state.bids:
             return False, "You have already bid"
-        
+
         # Valid bid: 0 to current_round
         if not (0 <= bid <= self.state.current_round):
             return False, f"Invalid bid. Must be between 0 and {self.state.current_round}"
 
-        # Canadian rule: Dealer (last bidder) cannot make total sum == round number
-        if self.state.bidding_mode == BiddingMode.CANADIAN:
+        # Hook / Canadian: the dealer (always last) cannot make the bid total equal the hand size.
+        if hook and player_idx == self.state.dealer_idx:
             num_players = len(self.state.players)
-            if len(self.state.bids) == num_players - 1:
-                current_sum = sum(self.state.bids.values())
-                if current_sum + bid == self.state.current_round:
-                    return False, f"Canadian Rule: Last bidder cannot bid {bid} as it would make the total bids equal to {self.state.current_round}"
-            
+            if len(self.state.bids) != num_players - 1:
+                return False, "Dealer bids last when the hook rule is on."
+            current_sum = sum(self.state.bids.values())
+            if current_sum + bid == self.state.current_round:
+                mode = self.state.bidding_mode
+                if mode == BiddingMode.CANADIAN or mode == "canadian":
+                    return False, (
+                        f"Canadian Rule: Last bidder cannot bid {bid} as it would make "
+                        f"the total bids equal to {self.state.current_round}"
+                    )
+                return False, (
+                    f"Hook rule: dealer cannot bid {bid} — that would make bids equal "
+                    f"{self.state.current_round} tricks."
+                )
+
         self.state.bids[player_idx] = bid
         num_players = len(self.state.players)
-        
+
         if len(self.state.bids) == num_players:
             self.state.phase = GamePhase.PLAYING
             self.state.current_player = (self.state.dealer_idx + 1) % num_players
         else:
-            if self.state.bidding_mode in [BiddingMode.SEQUENTIAL, BiddingMode.CANADIAN]:
+            if ordered:
                 self.state.current_player = (self.state.current_player + 1) % num_players
         return True, ""
 
@@ -281,6 +318,14 @@ class WizardGame:
             else:
                 visible_bids[i] = b
 
+        forbidden = None
+        if (
+            self.state.phase == GamePhase.BIDDING
+            and player_idx == self.state.dealer_idx
+            and player_idx == self.state.current_player
+        ):
+            forbidden = self.forbidden_dealer_bid()
+
         return PlayerState(
             game_id=self.state.game_id,
             player_id=player_idx,
@@ -290,6 +335,7 @@ class WizardGame:
             current_round=self.state.current_round,
             dealer_idx=self.state.dealer_idx,
             bidding_mode=self.state.bidding_mode,
+            hook_rule=self.hook_enabled(),
             hand=self.state.hands.get(player_idx, []),
             bids=visible_bids,
             trump_suit=self.state.trump_suit,
@@ -297,6 +343,7 @@ class WizardGame:
             current_player=self.state.current_player,
             current_trick=self.state.current_trick,
             lead_suit=self.state.lead_suit,
+            forbidden_bid=forbidden,
             trick_wins=self.state.trick_wins,
             trick_count={i: self.state.trick_wins[i] if i < len(self.state.trick_wins) else 0 for i in range(len(self.state.players))},
             legal_moves=[i for i, c in enumerate(self.state.hands.get(player_idx, [])) if c in self.get_legal_plays(player_idx)] if self.state.phase == GamePhase.PLAYING and self.state.current_player == player_idx else []

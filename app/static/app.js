@@ -74,15 +74,25 @@ function rememberName(name) {
   if (!n) return;
   try { localStorage.setItem(NAME_KEY, n); } catch { /* ignore */ }
 }
+function normalizeRoomCode(raw) {
+  return String(raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/_/g, "-")
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+}
 function joinUrl(code) {
-  return `${location.origin}/join/${encodeURIComponent(code)}`;
+  const c = normalizeRoomCode(code);
+  return `${location.origin}/join/${encodeURIComponent(c)}`;
 }
 function parseJoinCode() {
   const path = (location.pathname || "").replace(/\/+$/, "") || "/";
   const m = path.match(/^\/join\/([^/]+)$/i);
-  if (m) return decodeURIComponent(m[1]).trim();
+  if (m) return normalizeRoomCode(decodeURIComponent(m[1]));
   const room = new URLSearchParams(location.search).get("room");
-  return room ? room.trim() : "";
+  return room ? normalizeRoomCode(room) : "";
 }
 function clearJoinPath() {
   const params = new URLSearchParams(location.search);
@@ -108,8 +118,12 @@ async function copyText(text, okMsg) {
 function showView(which, opts = {}) {
   $("view-games").classList.toggle("hidden", which !== "games");
   $("view-leagues").classList.toggle("hidden", which !== "leagues");
+  $("view-howto")?.classList.toggle("hidden", which !== "howto");
   $("nav-games").classList.toggle("active", which === "games");
   $("nav-leagues").classList.toggle("active", which === "leagues");
+  $("menu-nav-games")?.classList.toggle("active", which === "games");
+  $("menu-nav-leagues")?.classList.toggle("active", which === "leagues");
+  $("menu-nav-howto")?.classList.toggle("active", which === "howto");
   if (which === "leagues") {
     if (opts.leagueId) openLeague(opts.leagueId, opts.tab);
     else loadLeaguesHome();
@@ -161,6 +175,33 @@ $("btn-menu-close").onclick = () => setMenuOpen(false);
 $("menu-scrim").onclick = () => setMenuOpen(false);
 $("menu-nav-games").onclick = () => { showView("games"); setMenuOpen(false); };
 $("menu-nav-leagues").onclick = () => { showView("leagues"); setMenuOpen(false); };
+$("menu-nav-howto")?.addEventListener("click", () => { showView("howto"); setMenuOpen(false); });
+$("btn-practice")?.addEventListener("click", async () => {
+  const name = ($("practice-name")?.value || $("new-name")?.value || rememberedName() || "You").trim();
+  if ($("practice-name") && !$("practice-name").value.trim()) $("practice-name").value = name;
+  try {
+    const r = await gapi("/practice", "POST", { name, cards: 5 });
+    rememberName(name);
+    showView("games");
+    enterGame({
+      game_id: r.game_id,
+      player_id: r.player_id,
+      token: r.token,
+      name: r.name,
+      practice: true,
+    });
+  } catch (e) { alertMsg(e.message); }
+});
+$("new-bidding")?.addEventListener("change", () => {
+  const hook = $("new-hook");
+  if (!hook) return;
+  if ($("new-bidding").value === "canadian") {
+    hook.checked = true;
+    hook.disabled = true;
+  } else {
+    hook.disabled = false;
+  }
+});
 
 function syncMenuRoom() {
   const inGame = S.session && !$("game-screen").classList.contains("hidden");
@@ -187,6 +228,7 @@ function fillRememberedNames() {
   if (!$("new-name").value) $("new-name").value = n;
   if (!$("join-name").value) $("join-name").value = n;
   if (!$("jl-name").value) $("jl-name").value = n;
+  if ($("practice-name") && !$("practice-name").value) $("practice-name").value = n;
 }
 
 $("btn-create").onclick = async () => {
@@ -194,7 +236,9 @@ $("btn-create").onclick = async () => {
   if (!name) return alertMsg("Enter your name first.");
   try {
     const r = await gapi("/join", "POST", {
-      name, bidding_mode: $("new-bidding").value,
+      name,
+      bidding_mode: $("new-bidding").value,
+      hook_rule: !!$("new-hook")?.checked,
     });
     rememberName(name);
     enterGame({ game_id: r.game_id, player_id: r.player_id, token: r.token, name });
@@ -202,9 +246,9 @@ $("btn-create").onclick = async () => {
 };
 
 $("btn-join").onclick = async () => {
-  const code = $("join-code").value.trim();
+  const code = normalizeRoomCode($("join-code").value);
   const name = $("join-name").value.trim();
-  if (!code || !name) return alertMsg("Enter a game code and your name.");
+  if (!code || !name) return alertMsg("Enter a room code and your name.");
   try {
     const r = await gapi("/join", "POST", { name, game_id: code });
     rememberName(name);
@@ -215,6 +259,7 @@ $("btn-join").onclick = async () => {
 function showGamesHome() {
   $("join-link-panel").classList.add("hidden");
   $("games-home").classList.remove("hidden");
+  $("view-howto")?.classList.add("hidden");
   $("jl-error").classList.add("hidden");
   $("jl-form").classList.remove("hidden");
   fillRememberedNames();
@@ -229,6 +274,7 @@ function showJoinLinkError(msg) {
 }
 
 async function openJoinFromLink(code) {
+  code = normalizeRoomCode(code);
   showView("games");
   $("game-screen").classList.add("hidden");
   $("games-home").classList.add("hidden");
@@ -240,7 +286,7 @@ async function openJoinFromLink(code) {
   fillRememberedNames();
   $("jl-name").focus();
 
-  const existing = getSessions().find((s) => s.game_id === code && s.token);
+  const existing = getSessions().find((s) => normalizeRoomCode(s.game_id) === code && s.token);
   if (existing) {
     if (await resumeSession(existing)) {
       clearJoinPath();
@@ -266,7 +312,7 @@ async function openJoinFromLink(code) {
 }
 
 $("btn-jl-join").onclick = async () => {
-  const code = ($("jl-code").textContent || "").trim();
+  const code = normalizeRoomCode($("jl-code").textContent || "");
   const name = $("jl-name").value.trim();
   if (!code) return showJoinLinkError("Missing room code.");
   if (!name) return alertMsg("Enter your name first.");
@@ -339,7 +385,7 @@ async function resumeSession(sess) {
 function enterGame(sess) {
   S.session = sess;
   S.selected = null;
-  saveSession(sess);
+  if (!sess.practice) saveSession(sess);
   S.draftTeams = [];
   S.link = null;
   S.teamScores = [];
@@ -348,12 +394,13 @@ function enterGame(sess) {
   stopTeamScorePoll();
   $("join-link-panel").classList.add("hidden");
   $("games-home").classList.add("hidden");
+  $("view-howto")?.classList.add("hidden");
   $("game-screen").classList.remove("hidden");
   $("g-code").textContent = sess.game_id;
   S.skipRoundPause = false;
   syncMenuRoom();
   connectWS();
-  loadLeaguesList().then(loadGameLink);
+  if (!sess.practice) loadLeaguesList().then(loadGameLink);
 }
 
 $("btn-leave").onclick = () => {
@@ -371,7 +418,7 @@ $("btn-leave").onclick = () => {
   S.trickKeys = null;
   openScores(false);
   try { sessionStorage.removeItem("wizard_active"); } catch { /* ignore */ }
-  document.body.classList.remove("bidding", "sheet-open-trump", "sheet-open-bid");
+  document.body.classList.remove("bidding", "sheet-open-trump", "sheet-open-bid", "choosing-trump");
   $("game-screen").classList.add("hidden");
   $("round-pause").classList.add("hidden");
   clearTimeout(S._roundPauseTimer);
@@ -569,9 +616,13 @@ function isLeader(st, i) {
   if (!(st.history || []).length) return false;
   return st.scores[i] === Math.max(...st.scores);
 }
+function biddingIsOpen(st) {
+  // Hook rule forces left-of-dealer → dealer order even in simultaneous/secret.
+  if (st.hook_rule || st.bidding_mode === "canadian") return false;
+  return st.bidding_mode === "simultaneous" || st.bidding_mode === "secret";
+}
 function isTurn(st, i) {
-  if (st.phase === "bidding" &&
-      (st.bidding_mode === "simultaneous" || st.bidding_mode === "secret")) {
+  if (st.phase === "bidding" && biddingIsOpen(st)) {
     return bidRaw(st, i) === undefined;
   }
   if (["bidding", "playing", "waiting_trump"].includes(st.phase)) return st.current_player === i;
@@ -589,7 +640,7 @@ function statusText(st) {
     return me ? "Wizard flipped — choose trump" : `Wizard flipped — ${name} is choosing trump…`;
   }
   if (st.phase === "bidding") {
-    const open = st.bidding_mode === "simultaneous" || st.bidding_mode === "secret";
+    const open = biddingIsOpen(st);
     if (open) return bidRaw(st, st.player_id) === undefined ? "Your turn to bid" : "Waiting for others to bid…";
     return me ? "Your turn to bid" : `Waiting for ${name} to bid…`;
   }
@@ -685,13 +736,8 @@ function renderSeats(st, compact) {
   }).join("");
 }
 
-function renderTrumpSpot(st) {
-  // Flipped trump card is intentionally not shown — suit lives in the compact game-info chip.
-  const el = $("trump-spot");
-  if (el) {
-    el.innerHTML = "";
-    el.classList.add("hidden");
-  }
+function renderTrumpSpot(_st) {
+  // Table trump/deck chip removed — suit lives only in the compact game-info area.
 }
 
 function roundSummaryHTML(st) {
@@ -867,14 +913,20 @@ function renderGame() {
 
   const myBid = bidRaw(st, me);
   const canBid = st.phase === "bidding" && myBid === undefined &&
-    ((st.bidding_mode !== "sequential" && st.bidding_mode !== "canadian") || st.current_player === me);
+    (biddingIsOpen(st) || st.current_player === me);
   $("bid-panel").classList.toggle("hidden", !canBid);
   document.body.classList.toggle("bidding", canBid);
   if (canBid) renderBidBar(st);
 
+  // Trump choice uses a compact bar above the hand (same idea as bidding) so
+  // the chooser — and everyone else — can still see their cards.
   const choosing = st.phase === "waiting_trump" && st.current_player === me;
-  setSheet("trump", choosing);
-  if (choosing) renderTrumpSheet(st);
+  setSheet("trump", false);
+  $("trump-panel").classList.toggle("hidden", !choosing);
+  $("trump-scrim")?.classList.add("hidden");
+  document.body.classList.toggle("sheet-open-trump", false);
+  document.body.classList.toggle("choosing-trump", choosing);
+  if (choosing) renderTrumpBar(st);
 
   const roundOver = (st.phase === "round_over" && !pausing) || localRoundScores;
   $("roundover-panel").classList.toggle("hidden", !roundOver || over);
@@ -999,7 +1051,17 @@ function setSheet(kind, open) {
 
 function renderBidBar(st) {
   const max = st.current_round;
+  const forbidden = (typeof st.forbidden_bid === "number") ? st.forbidden_bid : null;
+  if (S.bidVal === forbidden) {
+    S.bidVal = S.bidVal === 0 ? 1 : 0;
+    if (S.bidVal === forbidden) S.bidVal = Math.min(max, S.bidVal + 1);
+  }
   S.bidVal = Math.min(S.bidVal, max);
+  if (S.bidVal === forbidden) {
+    for (let v = 0; v <= max; v++) {
+      if (v !== forbidden) { S.bidVal = v; break; }
+    }
+  }
   const placed = Object.values(st.bids || {}).filter((b) => typeof b === "number");
   const total = placed.reduce((a, b) => a + b, 0);
   const open = st.bidding_mode !== "secret";
@@ -1013,26 +1075,34 @@ function renderBidBar(st) {
     const shown = pending ? "…" : (raw === null || !open ? "✓" : raw);
     return `<span class="bid-other ${pending ? "pending" : ""}"><span class="bo-name">${esc(name)}</span><b class="bo-bid">${shown}</b></span>`;
   }).join("");
-  $("bid-nums").innerHTML = Array.from({ length: max + 1 }, (_, v) =>
-    `<button type="button" class="bid-num ${v === S.bidVal ? "selected" : ""}" data-bid="${v}">${v}</button>`).join("");
+  const hookNote = forbidden != null
+    ? `<div class="bid-hook-note">Hook: you can't bid <strong>${forbidden}</strong> (bids can't equal ${max} tricks).</div>`
+    : "";
+  $("bid-nums").innerHTML = Array.from({ length: max + 1 }, (_, v) => {
+    const blocked = forbidden === v;
+    return `<button type="button" class="bid-num ${v === S.bidVal ? "selected" : ""} ${blocked ? "forbidden" : ""}" data-bid="${v}" ${blocked ? "disabled aria-disabled=\"true\" title=\"Hook rule — bids can't equal tricks\"" : ""}>${v}</button>`;
+  }).join("") + hookNote;
   $("bid-nums").querySelectorAll(".bid-num").forEach((b) => {
+    if (b.disabled) return;
     b.onclick = () => setBid(+b.dataset.bid);
   });
   $("btn-bid").textContent = `Lock ${S.bidVal}`;
+  $("btn-bid").disabled = forbidden != null && S.bidVal === forbidden;
   const sel = $("bid-nums").querySelector(".bid-num.selected");
   if (sel) try { sel.scrollIntoView({ inline: "center", block: "nearest" }); } catch { /* ignore */ }
 }
 
-function renderTrumpSheet(st) {
+function renderTrumpBar(st) {
   const flip = (st.flip && st.flip.card) || { type: "wizard" };
-  $("trump-hero").innerHTML = `${cardHTML(flip, { cls: "flip-big" })}
-    <p class="trump-hero-kicker">Round ${st.current_round} · Wizard flipped</p>
-    <h2 class="trump-hero-title">Choose trump suit</h2>`;
+  $("trump-hero").innerHTML = `${cardHTML(flip, { cls: "flip-sm" })}
+    <div class="trump-bar-copy">
+      <p class="trump-hero-kicker">Wizard flipped · you are dealer</p>
+      <h2 class="trump-hero-title">Choose trump</h2>
+    </div>`;
   $("trump-actions").innerHTML = ["H", "D", "C", "S"].map((suit) => `
-    <button type="button" class="suit-row ${suitClass(suit)}" data-suit="${suit}">
+    <button type="button" class="suit-chip ${suitClass(suit)}" data-suit="${suit}">
       <span class="sr-icon">${SUIT_SYM[suit]}</span>
-      <span><span class="sr-name">${SUIT_NAME[suit]}</span><span class="sr-desc">${SUIT_DESC[suit]}</span></span>
-      <span class="sr-go" aria-hidden="true">›</span>
+      <span class="sr-name">${SUIT_NAME[suit]}</span>
     </button>`).join("");
   $("trump-actions").querySelectorAll("[data-suit]").forEach((b) => {
     b.onclick = () => doAction({ action: "choose_trump", value: 0, suit: b.dataset.suit });
@@ -1254,7 +1324,7 @@ function renderLobby(st) {
     ["sequential", "Sequential", "Normal turn order"],
     ["simultaneous", "Simultaneous", "Everyone bids at once"],
     ["secret", "Blind", "Bids hidden until the hand ends"],
-    ["canadian", "Canadian", "Last bidder can't even the total"],
+    ["canadian", "Canadian", "Dealer can't even the total (+ hidden bids off)"],
   ];
   $("lobby-mode").innerHTML = modes.map(([k, title, sub]) => `
     <button type="button" class="mode-tile ${st.bidding_mode === k ? "selected" : ""}" data-mode="${k}" ${isHost ? "" : "disabled"}>
@@ -1264,11 +1334,35 @@ function renderLobby(st) {
     b.onclick = async () => {
       if (!isHost || b.dataset.mode === st.bidding_mode) return;
       try {
-        await gapi(`/${S.session.game_id}/lobby-settings`, "POST",
-          { token: S.session.token, bidding_mode: b.dataset.mode });
+        const body = { token: S.session.token, bidding_mode: b.dataset.mode };
+        if (b.dataset.mode === "canadian") body.hook_rule = true;
+        await gapi(`/${S.session.game_id}/lobby-settings`, "POST", body);
       } catch (e) { alertMsg(e.message); }
     };
   });
+  const hookOn = !!(st.hook_rule || st.bidding_mode === "canadian");
+  const canadian = st.bidding_mode === "canadian";
+  let hookEl = $("lobby-hook");
+  if (!hookEl) {
+    const wrap = document.createElement("label");
+    wrap.className = "check-toggle lobby-hook-row";
+    wrap.id = "lobby-hook-wrap";
+    wrap.innerHTML = `<input type="checkbox" id="lobby-hook"><span>Hook rule — dealer can't make bids equal tricks</span>`;
+    $("lobby-mode").after(wrap);
+    hookEl = $("lobby-hook");
+  }
+  $("lobby-hook-wrap")?.classList.toggle("hidden", false);
+  hookEl.checked = hookOn;
+  hookEl.disabled = !isHost || canadian;
+  hookEl.onchange = async (e) => {
+    try {
+      await gapi(`/${S.session.game_id}/lobby-settings`, "POST",
+        { token: S.session.token, hook_rule: e.target.checked });
+    } catch (err) {
+      alertMsg(err.message);
+      e.target.checked = !e.target.checked;
+    }
+  };
   const waiting = st.waiting_for || [];
   $("lobby-waiting").classList.toggle("hidden", !waiting.length);
   $("lobby-waiting").innerHTML = `<span class="hint">Waiting for</span>${waiting.map((n) =>
