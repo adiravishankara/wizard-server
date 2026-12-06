@@ -1,3 +1,4 @@
+import logging
 import os
 from pathlib import Path
 
@@ -11,6 +12,18 @@ from app.routers import game, league
 from app.services.league_store import StoreError, store as league_store
 
 app = FastAPI(title="Wizard Game API")
+
+
+class _QuietTeamScores(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            msg = record.getMessage()
+        except Exception:
+            return True
+        return "/api/league/games/" not in msg or "/team-scores" not in msg
+
+
+logging.getLogger("uvicorn.access").addFilter(_QuietTeamScores())
 
 
 @app.exception_handler(StoreError)

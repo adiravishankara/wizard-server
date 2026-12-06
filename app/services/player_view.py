@@ -10,6 +10,7 @@ table can show every card that was just played.
 from typing import Any, Dict, Optional
 
 from app.models.game import BiddingMode, GamePhase
+from app.services import game_flow
 from app.services.lobby import lobby_view
 from app.services.trick_hold import dump_trick, get_hold
 
@@ -77,11 +78,20 @@ def player_state_dict(game, player_idx: int) -> Dict[str, Any]:
 
     live_trick = data.get("current_trick") or []
     held = get_hold(game.state.game_id)
+    flow = game_flow.flow_wire(game.state.game_id, game)
+    data["flow"] = flow
     if held and not live_trick:
         data["current_trick"] = dump_trick(held)
         data["trick_complete"] = True
     else:
         data["trick_complete"] = False
+    # During server round pause, keep the finished trick visible; phase stays
+    # round_over/game_over so clients/tests do not try to play another card.
+    if flow.get("stage") == "round_complete":
+        data["round_pause"] = True
+        data["trick_complete"] = True
+    else:
+        data["round_pause"] = False
     if phase == _val(GamePhase.WAITING_TRUMP):
         data["trump_suit"] = None
     data["flip"] = infer_flip(game)

@@ -1420,14 +1420,85 @@ body.bidding .bid-bar { margin-bottom: 2px; }
   .table .seat:not(.me) { display: none; }
   .table .seat.me { display: none; }
   .status-line { display: none; }
-  .table { height: clamp(300px, 46vh, 420px); }
-  .hand { min-height: 150px; padding: 24px 4px 0; }
-  .hand .pcard { --cw: clamp(72px, 18vw, 92px); }
+  #game-screen {
+    display: flex; flex-direction: column;
+    min-height: calc(100vh - 56px);
+    padding-bottom: 0;
+  }
+  #game-screen.hidden { display: none !important; }
+  .table-wrap { flex: 1 1 auto; min-height: 0; }
+  .table { height: clamp(220px, 38vh, 360px); }
+  .hand-dock {
+    position: sticky; bottom: 0; z-index: 25;
+    background: linear-gradient(180deg, transparent, var(--bg) 28%);
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+  }
+  .hand { min-height: 132px; padding: 18px 4px 8px; }
+  .hand .pcard { --cw: clamp(68px, 17vw, 88px); }
   .hand .pcard .idx .r { font-size: 1.2em; }
+  .bid-bar { position: sticky; bottom: 132px; z-index: 26; }
   .play-confirm { display: none !important; }
-  .trump-spot { left: 2%; top: 4%; transform: scale(.82); transform-origin: top left; }
+  .trump-spot { display: none !important; }
   .lead-chip { top: 18%; }
-  .play-slot { top: 72%; }
+  .play-slot { top: 68%; }
+  .desktop-only { display: none !important; }
+  .topbar-desktop { display: none !important; }
+  .menu-btn { display: grid; }
+  .game-info { display: inline-flex; }
+  .g-info-pill { padding: 4px 9px; font-size: 12px; }
+}
+.menu-btn {
+  display: none; place-items: center; width: 40px; height: 40px; padding: 0;
+  font-size: 20px; border-radius: 10px; margin-left: auto;
+}
+@media (max-width: 640px) {
+  .menu-btn { display: grid; }
+}
+.game-info { display: inline-flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; }
+.menu-scrim {
+  position: fixed; inset: 0; background: rgba(12, 14, 20, .45); z-index: 40;
+}
+.app-menu {
+  position: fixed; top: 0; right: 0; bottom: 0; width: min(320px, 88vw);
+  background: var(--card); border-left: 1px solid var(--border); z-index: 45;
+  padding: 14px 16px 24px; overflow: auto;
+  box-shadow: -12px 0 40px rgba(0,0,0,.18);
+}
+.app-menu-head {
+  display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px;
+}
+.app-menu-nav { display: flex; flex-direction: column; gap: 6px; margin-bottom: 18px; }
+.menu-link {
+  text-align: left; padding: 12px 14px; border-radius: 12px; font-weight: 750;
+  background: var(--card2); border: 1px solid var(--border);
+}
+.app-menu-section { margin-bottom: 18px; }
+.app-menu-label {
+  display: block; font-size: 11px; font-weight: 800; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--muted); margin-bottom: 8px;
+}
+.menu-theme { width: 100%; }
+.menu-theme button { flex: 1; }
+.menu-room-code {
+  display: block; font-size: 22px; font-weight: 900; letter-spacing: .06em; margin-bottom: 6px;
+}
+.menu-join-link {
+  display: block; font-size: 12px; color: var(--accent); font-weight: 650;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 10px;
+}
+.menu-room-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.round-pause {
+  display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap;
+  margin: 4px 0 8px; padding: 8px 10px; border-radius: 14px;
+  background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+}
+.round-pause-msg { font-weight: 800; font-size: 14px; }
+.round-pause-count {
+  font-variant-numeric: tabular-nums; font-weight: 900; color: var(--accent); min-width: 2ch;
+}
+@media (min-width: 641px) {
+  .menu-btn { display: none !important; }
+  .desktop-only { display: inline-flex; }
 }
 @media (prefers-reduced-motion: reduce) {
   .sheet, .hand .pcard, .trick-zone .tcard { animation: none !important; transition: none !important; }
