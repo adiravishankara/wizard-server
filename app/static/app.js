@@ -453,7 +453,10 @@ function connectWS() {
       S.state = JSON.parse(ev.data);
       followSeat(S.state.player_id);
       renderGame();
-    } catch { /* ignore */ }
+    } catch (err) {
+      // Never swallow render failures silently — that blanked the hand after PR #7.
+      console.error("[wizard ws]", err);
+    }
   };
   ws.onclose = () => {
     if (S.ws !== ws) return;
@@ -721,7 +724,8 @@ function seatStat(st, i) {
     if (raw === null) return `<span class="seat-stat" title="Bid hidden">✓</span>`;
     return `<span class="seat-stat" title="Bid">${raw}<span class="lbl">bid</span></span>`;
   }
-  const won = st.trick_wins[i] ?? 0;
+  const wins = Array.isArray(st.trick_wins) ? st.trick_wins : [];
+  const won = wins[i] ?? 0;
   const bid = typeof raw === "number" ? raw : "?";
   let cls = "";
   if (typeof raw === "number") cls = won === raw ? "made" : (won > raw ? "over" : "");

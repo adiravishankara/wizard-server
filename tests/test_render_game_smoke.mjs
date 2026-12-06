@@ -1,16 +1,10 @@
 /**
- * jsdom smoke: round-1 game states must paint hand + bid/opp UI.
- * Run: node tests/test_render_game_smoke.mjs
+ * jsdom smoke for app.js renderGame.
+ *   node tests/test_render_game_smoke.mjs
+ *   node tests/test_render_game_smoke.mjs --fixtures /tmp/states.json
  */
 import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { JSDOM } from "jsdom";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const root = path.resolve(__dirname, "..");
-const html = fs.readFileSync(path.join(root, "app/static/index.html"), "utf8");
-const jsSource = fs.readFileSync(path.join(root, "app/static/app.js"), "utf8");
+import { assert, assertHandRenders, loadDom } from "./render_smoke_lib.mjs";
 
 function baseState(overrides = {}) {
   return {
@@ -42,24 +36,54 @@ function baseState(overrides = {}) {
   };
 }
 
+const fixtureArg = process.argv.indexOf("--fixtures");
+if (fixtureArg >= 0) {
+  const path = process.argv[fixtureArg + 1];
+  const fixtures = JSON.parse(fs.readFileSync(path, "utf8"));
+  let failed = 0;
+  let ok = 0;
+  const seen = { trump: false, no_trump: false, wizard: false, bidding: false, playing: false };
+  for (const fix of fixtures) {
+    try {
+      assertHandRenders(fix.state, {
+        label: fix.label,
+        width: fix.width || 390,
+      });
+      ok += 1;
+      const st = fix.state;
+      if (st.phase === "bidding") seen.bidding = true;
+      if (st.phase === "playing") seen.playing = true;
+      if (st.phase === "waiting_trump") seen.wizard = true;
+      if (st.trump_suit) seen.trump = true;
+      if (st.phase !== "waiting_trump" && !st.trump_suit && st.phase !== "lobby") seen.no_trump = true;
+    } catch (err) {
+      failed += 1;
+      console.error(`FAIL ${fix.label}: ${err.message}`);
+    }
+  }
+  console.log(`fixtures: ${ok} ok, ${failed} failed (of ${fixtures.length})`);
+  console.log(`coverage: ${JSON.stringify(seen)}`);
+  if (failed || !seen.bidding || !seen.playing || !seen.wizard || !seen.trump || !seen.no_trump) {
+    if (!seen.bidding || !seen.playing || !seen.wizard || !seen.trump || !seen.no_trump) {
+      console.error("missing required coverage flags", seen);
+    }
+    process.exit(1);
+  }
+  process.exit(0);
+}
+
 const scenarios = [
-  {
-    name: "r1 bidding no trump",
-    state: baseState(),
-    expectBid: true,
-  },
+  { name: "r1 bidding no trump", state: baseState(), width: 390 },
   {
     name: "r1 bidding with trump",
     state: baseState({
       trump_suit: "S",
       flip: { kind: "suit", card: { type: "regular", suit: "S", rank: 7 }, suit: "S" },
     }),
-    expectBid: true,
   },
   {
     name: "r1 bidding hook forbidden",
     state: baseState({ hook_rule: true, forbidden_bid: 0, dealer_idx: 0, current_player: 0 }),
-    expectBid: true,
   },
   {
     name: "r1 playing no trump",
@@ -69,7 +93,6 @@ const scenarios = [
       bids: { "0": 0, "1": 1, "2": 0 },
       legal_moves: [0],
     }),
-    expectBid: false,
   },
   {
     name: "r1 playing with trump",
@@ -81,125 +104,23 @@ const scenarios = [
       legal_moves: [0],
       flip: { kind: "suit", card: { type: "regular", suit: "D", rank: 4 }, suit: "D" },
     }),
-    expectBid: false,
   },
   {
-    name: "r1 bidding desktop-width viewport",
-    state: baseState(),
-    expectBid: true,
-    width: 980,
+    name: "wizard flip chooser",
+    state: baseState({
+      phase: "waiting_trump",
+      current_player: 0,
+      dealer_idx: 0,
+      flip: { kind: "wizard", card: { type: "wizard" }, suit: null },
+    }),
   },
+  { name: "r1 bidding desktop-width", state: baseState(), width: 980 },
 ];
-
-function loadDom(width = 390) {
-  const dom = new JSDOM(html, {
-    url: "http://127.0.0.1:8777/",
-    pretendToBeVisual: true,
-    runScripts: "outside-only",
-  });
-  const { window } = dom;
-  Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
-  Object.defineProperty(window, "innerHeight", { value: 844, configurable: true });
-  window.matchMedia = (query) => {
-    const max = /max-width:\s*(\d+)px/.exec(query);
-    const min = /min-width:\s*(\d+)px/.exec(query);
-    let matches = false;
-    if (max) matches = width <= Number(max[1]);
-    if (min) matches = width >= Number(min[1]);
-    return {
-      matches,
-      media: query,
-      addEventListener() {},
-      removeEventListener() {},
-      addListener() {},
-      removeListener() {},
-    };
-  };
-  window.WebSocket = class {
-    constructor() { this.readyState = 1; }
-    send() {}
-    close() {}
-    addEventListener() {}
-  };
-  window.Chart = class { constructor() {} update() {} destroy() {} };
-  window.PointsChart = {
-    mount: () => ({ destroy() {}, update() {} }),
-    distinctHues: (xs) => xs.map((_, i) => i * 40),
-  };
-  window.alert = () => {};
-  window.scrollTo = () => {};
-  window.fetch = async () => ({ ok: true, status: 200, json: async () => ({}) });
-  window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
-  window.cancelAnimationFrame = (id) => clearTimeout(id);
-
-  const errors = [];
-  window.addEventListener("error", (e) => errors.push(String(e.message || e.error)));
-  const origErr = window.console.error.bind(window.console);
-  window.console.error = (...args) => {
-    errors.push(args.map(String).join(" "));
-    origErr(...args);
-  };
-
-  // Expose internals for assertions (app.js uses const / function scope).
-  const hooked = `${jsSource}\n;globalThis.__WIZARD__ = { S, renderGame, syncMenuRoom, renderSeats };\n`;
-  window.eval(hooked);
-  return { window, document: window.document, errors, W: window.__WIZARD__ };
-}
-
-function assert(cond, msg) {
-  if (!cond) throw new Error(msg);
-}
 
 let failed = 0;
 for (const sc of scenarios) {
   try {
-    const { window, document, errors, W } = loadDom(sc.width || 390);
-    const $ = (id) => document.getElementById(id);
-    W.S.session = {
-      game_id: "stood-poise-civil",
-      player_id: 0,
-      token: "t",
-      name: "homeboy",
-    };
-    $("games-home")?.classList.add("hidden");
-    $("game-screen")?.classList.remove("hidden");
-    W.S.state = sc.state;
-    W.S.bidVal = 0;
-    W.S.selected = null;
-    W.renderGame();
-
-    const hand = $("hand");
-    const handPanel = $("hand-panel");
-    const bidPanel = $("bid-panel");
-    const oppRail = $("opp-rail");
-    const gRoom = $("g-room");
-    const menuRoom = $("menu-room");
-    const menuCode = $("menu-room-code");
-    const trump = $("g-trump");
-
-    assert(!gRoom, `${sc.name}: header room button must be removed`);
-    assert(handPanel && !handPanel.classList.contains("hidden"), `${sc.name}: hand panel visible`);
-    assert(hand && hand.querySelectorAll(".pcard").length >= 1, `${sc.name}: hand cards rendered`);
-    assert(oppRail && !oppRail.classList.contains("hidden"), `${sc.name}: opp rail visible`);
-    assert(oppRail.querySelectorAll(".opp-pill").length >= 2, `${sc.name}: opponent pills rendered`);
-    if (sc.expectBid) {
-      assert(bidPanel && !bidPanel.classList.contains("hidden"), `${sc.name}: bid panel visible`);
-      assert(bidPanel.querySelectorAll(".bid-num").length >= 2, `${sc.name}: bid numbers rendered`);
-    } else {
-      assert(bidPanel && bidPanel.classList.contains("hidden"), `${sc.name}: bid panel hidden while playing`);
-    }
-    if (sc.state.trump_suit) {
-      assert(trump && /Trump/.test(trump.textContent || trump.innerHTML), `${sc.name}: trump chip`);
-    } else if (sc.state.phase !== "waiting_trump") {
-      assert(trump && /No trump/i.test(trump.textContent || ""), `${sc.name}: no-trump chip`);
-    }
-    W.syncMenuRoom();
-    assert(menuRoom && !menuRoom.classList.contains("hidden"), `${sc.name}: menu room section`);
-    assert(menuCode && menuCode.textContent === "stood-poise-civil", `${sc.name}: menu room code`);
-    assert($("menu-copy-code"), `${sc.name}: copy code button`);
-
-    const renderErrs = errors.filter((e) => /wizard render:/.test(e) || /TypeError|ReferenceError/.test(e));
-    assert(renderErrs.length === 0, `${sc.name}: render errors ${renderErrs.join(" | ")}`);
+    assertHandRenders(sc.state, { label: sc.name, width: sc.width || 390 });
     console.log(`ok  ${sc.name}`);
   } catch (err) {
     failed += 1;
@@ -207,7 +128,6 @@ for (const sc of scenarios) {
   }
 }
 
-// Defensive: a seat throw must not blank the hand/bid.
 try {
   const { document, errors, W } = loadDom(980);
   const realGet = document.getElementById.bind(document);
