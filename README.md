@@ -41,7 +41,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 Open http://127.0.0.1:8000
 
-- Player 1: **Create game**, pick a bidding mode, share the 8-character code in the header
+- Player 1: **Create game**, pick a bidding mode, share the room code (e.g. `brave-otter-lamp`)
 - Everyone else: **Join game** with that code and their own name (each person uses their own browser or tab)
 - Player 1 hits **Start game** once at least 3 people have joined
 - Bid, play highlighted cards, press **Ready** after each round
@@ -98,7 +98,7 @@ The host (the player who created the game) can **Shuffle seats** in the lobby, o
 ## How friends join
 
 1. One person opens the deployed URL (or localhost) and clicks **Create game**.
-2. They send the game code shown at the top of the table.
+2. They send the room code shown in the lobby / menu (three short words, e.g. `brave-otter-lamp`).
 3. Everyone else opens the **same URL**, enters that code + their name, **Join game**.
 4. After 3–6 players are in the lobby, start.
 
@@ -118,6 +118,6 @@ Covers 3- and 5-player games, all four bidding modes through at least two rounds
 - **Games are in memory only.** Deploy/restart/sleep = everyone is kicked and cannot rejoin that game.
 - **Leagues persist** to Firestore (or `data/wizard_league.json` locally). A finished game is saved when someone records it to a league; unrecorded games are not saved.
 - The league cache assumes **one server instance**; don't scale the Render service out.
-- **No login.** Anyone with the game code can join until the game starts (max 6).
+- **No login.** Anyone with the room code can join until the game starts (max 6).
 - **Blind** is `BiddingMode.SECRET` in the API (labeled **Blind / Canadian** in the UI). Other players’ bids are hidden until the hand ends; you still see your own. The separate **Canadian (even-total)** mode is sequential bidding with the last-bidder restriction, and those bids are visible.
 - Standard published Wizard often applies the “last bidder cannot make totals even” rule to normal play. Here that restriction is **only** on the Canadian even-total mode; sequential/normal does not enforce it.

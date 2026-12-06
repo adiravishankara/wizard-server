@@ -10,6 +10,7 @@ from app.services.game_store import games
 from app.services.league_links import carry_link, remap_link_seats
 from app.services.lobby import get_meta, is_host, peek_meta, phase_of, shuffle_seats
 from app.services.player_view import player_state_dict
+from app.services.room_codes import allocate_room_code, normalize_room_code
 from app.services.tracked_game import TrackedWizardGame
 
 router = APIRouter()
@@ -20,6 +21,10 @@ async def _broadcast(game_id: str, game) -> None:
 
 
 game_flow.bind_broadcast(_broadcast)
+
+
+def _norm_id(game_id: str) -> str:
+    return normalize_room_code(game_id)
 
 
 class JoinRequest(BaseModel):
@@ -55,20 +60,21 @@ class ActionRequest(BaseModel):
 @router.post("/join")
 async def join_game(request: JoinRequest):
     if request.game_id:
-        if request.game_id not in games:
+        game_id = _norm_id(request.game_id)
+        if not game_id or game_id not in games:
             raise HTTPException(status_code=404, detail="Game not found")
-        game = games[request.game_id]
+        game = games[game_id]
         player_idx = game.add_player(request.name)
         if player_idx == -1:
             raise HTTPException(status_code=400, detail="Game full or already started")
 
         token = str(uuid.uuid4())
         game.state.player_tokens[token] = player_idx
-        game_flow.on_player_joined(request.game_id, request.name, player_idx)
-        await manager.broadcast_state(request.game_id, game)
-        return {"game_id": request.game_id, "player_id": player_idx, "token": token}
+        game_flow.on_player_joined(game_id, request.name, player_idx)
+        await manager.broadcast_state(game_id, game)
+        return {"game_id": game_id, "player_id": player_idx, "token": token}
 
-    game_id = str(uuid.uuid4())[:8]
+    game_id = allocate_room_code(games.keys())
     mode = getattr(request.bidding_mode, "value", request.bidding_mode)
     game = TrackedWizardGame(game_id, request.bidding_mode)
     player_idx = game.add_player(request.name)
@@ -83,10 +89,11 @@ async def join_game(request: JoinRequest):
 
 @router.post("/rejoin")
 async def rejoin_game(request: RejoinRequest):
-    if request.game_id not in games:
+    game_id = _norm_id(request.game_id)
+    if not game_id or game_id not in games:
         raise HTTPException(status_code=404, detail="Game not found")
 
-    game = games[request.game_id]
+    game = games[game_id]
 
     if request.token not in game.state.player_tokens:
         raise HTTPException(status_code=403, detail="Invalid session token")
@@ -96,7 +103,7 @@ async def rejoin_game(request: RejoinRequest):
     # We don't necessarily need to broadcast on rejoin, but we could to notify others they are back?
     # For now, just return the info needed to reconnect
     return {
-        "game_id": request.game_id,
+        "game_id": game_id,
         "player_id": player_idx,
         "token": request.token,
         "name": game.state.players[player_idx]
@@ -106,7 +113,8 @@ async def rejoin_game(request: RejoinRequest):
 @router.get("/{game_id}/join-info")
 async def join_info(game_id: str):
     """Public peek used by shareable join links before a friend enters their name."""
-    if game_id not in games:
+    game_id = _norm_id(game_id)
+    if not game_id or game_id not in games:
         raise HTTPException(status_code=404, detail="Game not found")
     game = games[game_id]
     phase = phase_of(game)
@@ -129,7 +137,8 @@ async def join_info(game_id: str):
 
 @router.post("/{game_id}/start")
 async def start_game(game_id: str):
-    if game_id not in games:
+    game_id = _norm_id(game_id)
+    if not game_id or game_id not in games:
         raise HTTPException(status_code=404, detail="Game not found")
     game = games[game_id]
     meta = peek_meta(game_id)
@@ -143,10 +152,12 @@ async def start_game(game_id: str):
         raise HTTPException(status_code=400, detail="Need at least 3 players to start")
 
 def _game_or_404(game_id: str):
-    game = games.get(game_id)
+    """Return ``(normalized_id, game)`` or raise 404."""
+    gid = _norm_id(game_id)
+    game = games.get(gid) if gid else None
     if game is None:
         raise HTTPException(status_code=404, detail="Game not found")
-    return game
+    return gid, game
 
 
 def _apply_shuffle(game):
@@ -159,7 +170,7 @@ def _apply_shuffle(game):
 
 @router.post("/{game_id}/shuffle")
 async def shuffle_lobby(game_id: str, request: TokenRequest):
-    game = _game_or_404(game_id)
+    game_id, game = _game_or_404(game_id)
     if not is_host(game, request.token):
         raise HTTPException(status_code=403, detail="Only the host can shuffle seats")
     if phase_of(game) != "lobby":
@@ -171,7 +182,7 @@ async def shuffle_lobby(game_id: str, request: TokenRequest):
 
 @router.post("/{game_id}/lobby-settings")
 async def lobby_settings(game_id: str, request: LobbySettingsRequest):
-    game = _game_or_404(game_id)
+    game_id, game = _game_or_404(game_id)
     if not is_host(game, request.token):
         raise HTTPException(status_code=403, detail="Only the host can change lobby settings")
     if phase_of(game) != "lobby":
@@ -213,7 +224,7 @@ async def _join_rematch(old, new, token: str):
 
 @router.post("/{game_id}/rematch")
 async def create_rematch(game_id: str, request: RematchRequest):
-    old = _game_or_404(game_id)
+    game_id, old = _game_or_404(game_id)
     if request.token not in old.state.player_tokens:
         raise HTTPException(status_code=403, detail="Invalid session token")
     if phase_of(old) != "game_over":
@@ -221,7 +232,7 @@ async def create_rematch(game_id: str, request: RematchRequest):
     meta = get_meta(game_id)
     new = games.get(meta.rematch_id) if meta.rematch_id else None
     if new is None:
-        new_id = str(uuid.uuid4())[:8]
+        new_id = allocate_room_code(games.keys())
         new = TrackedWizardGame(new_id, old.state.bidding_mode)
         games[new_id] = new
         new_meta = get_meta(new_id)
@@ -234,7 +245,7 @@ async def create_rematch(game_id: str, request: RematchRequest):
 
 @router.post("/{game_id}/rematch/join")
 async def join_rematch(game_id: str, request: TokenRequest):
-    old = _game_or_404(game_id)
+    game_id, old = _game_or_404(game_id)
     if request.token not in old.state.player_tokens:
         raise HTTPException(status_code=403, detail="Invalid session token")
     meta = get_meta(game_id)
@@ -246,7 +257,8 @@ async def join_rematch(game_id: str, request: TokenRequest):
 
 @router.post("/{game_id}/ready")
 async def player_ready(game_id: str, request: ActionRequest):
-    if game_id not in games:
+    game_id = _norm_id(game_id)
+    if not game_id or game_id not in games:
         raise HTTPException(status_code=404, detail="Game not found")
     game = games[game_id]
     name = game_log.player_name(game, request.player_id)
@@ -267,7 +279,8 @@ async def player_ready(game_id: str, request: ActionRequest):
 
 @router.post("/{game_id}/action")
 async def game_action(game_id: str, request: ActionRequest):
-    if game_id not in games:
+    game_id = _norm_id(game_id)
+    if not game_id or game_id not in games:
         raise HTTPException(status_code=404, detail="Game not found")
     game = games[game_id]
     name = game_log.player_name(game, request.player_id)
@@ -369,7 +382,8 @@ async def game_action(game_id: str, request: ActionRequest):
 
 @router.websocket("/ws/{game_id}/{player_id}")
 async def websocket_endpoint(websocket: WebSocket, game_id: str, player_id: int):
-    game = games.get(game_id)
+    game_id = _norm_id(game_id)
+    game = games.get(game_id) if game_id else None
     if game is None or player_id < 0 or player_id >= len(game.state.players):
         await websocket.accept()
         await websocket.close(code=1008)

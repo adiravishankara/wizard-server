@@ -74,15 +74,25 @@ function rememberName(name) {
   if (!n) return;
   try { localStorage.setItem(NAME_KEY, n); } catch { /* ignore */ }
 }
+function normalizeRoomCode(raw) {
+  return String(raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/_/g, "-")
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+}
 function joinUrl(code) {
-  return `${location.origin}/join/${encodeURIComponent(code)}`;
+  const c = normalizeRoomCode(code);
+  return `${location.origin}/join/${encodeURIComponent(c)}`;
 }
 function parseJoinCode() {
   const path = (location.pathname || "").replace(/\/+$/, "") || "/";
   const m = path.match(/^\/join\/([^/]+)$/i);
-  if (m) return decodeURIComponent(m[1]).trim();
+  if (m) return normalizeRoomCode(decodeURIComponent(m[1]));
   const room = new URLSearchParams(location.search).get("room");
-  return room ? room.trim() : "";
+  return room ? normalizeRoomCode(room) : "";
 }
 function clearJoinPath() {
   const params = new URLSearchParams(location.search);
@@ -202,9 +212,9 @@ $("btn-create").onclick = async () => {
 };
 
 $("btn-join").onclick = async () => {
-  const code = $("join-code").value.trim();
+  const code = normalizeRoomCode($("join-code").value);
   const name = $("join-name").value.trim();
-  if (!code || !name) return alertMsg("Enter a game code and your name.");
+  if (!code || !name) return alertMsg("Enter a room code and your name.");
   try {
     const r = await gapi("/join", "POST", { name, game_id: code });
     rememberName(name);
@@ -229,6 +239,7 @@ function showJoinLinkError(msg) {
 }
 
 async function openJoinFromLink(code) {
+  code = normalizeRoomCode(code);
   showView("games");
   $("game-screen").classList.add("hidden");
   $("games-home").classList.add("hidden");
@@ -240,7 +251,7 @@ async function openJoinFromLink(code) {
   fillRememberedNames();
   $("jl-name").focus();
 
-  const existing = getSessions().find((s) => s.game_id === code && s.token);
+  const existing = getSessions().find((s) => normalizeRoomCode(s.game_id) === code && s.token);
   if (existing) {
     if (await resumeSession(existing)) {
       clearJoinPath();
@@ -266,7 +277,7 @@ async function openJoinFromLink(code) {
 }
 
 $("btn-jl-join").onclick = async () => {
-  const code = ($("jl-code").textContent || "").trim();
+  const code = normalizeRoomCode($("jl-code").textContent || "");
   const name = $("jl-name").value.trim();
   if (!code) return showJoinLinkError("Missing room code.");
   if (!name) return alertMsg("Enter your name first.");
